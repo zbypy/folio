@@ -36,10 +36,13 @@ dialog h2{padding-right:46px}
 .grid.grid.shelves{grid-template-columns:repeat(2,1fr);gap:12px}.shelf.shelf{padding:11px}.fan .type.type{font-size:9px}
 main #unsent{flex-wrap:nowrap;padding:8px 12px;font-size:14px;line-height:1.35}main #unsent span{font-size:0}main #unsent span b{font-size:14px}main #unsent .btn{flex:none;padding:6px 12px;min-height:44px;max-width:46%}}
 
-.rate{padding:10px 8px;font-size:14px}
-@media(max-width:600px){.rate{padding:8px 0;display:block}}
-#swap{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
-@media(max-width:600px){#swap{order:3;flex:1 1 100%;margin:0}#swap .btn{flex:1}}
+.dbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:14px 0}.dbar .muted{font-size:14px}
+.dots{position:relative}.dots summary{list-style:none;cursor:pointer;font-weight:700;min-width:46px;justify-content:center;text-align:center}.dots summary::-webkit-details-marker{display:none}
+.dots>div{position:absolute;left:0;top:calc(100% + 6px);z-index:5;width:max-content;max-width:min(300px,76vw);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 12px 30px #0003}
+.dots>div button{display:block;width:100%;text-align:left;padding:11px 12px;border-radius:8px}.dots>div button:hover{background:var(--sel)}
+.dnotes{font-size:14px}.dnotes p{margin:8px 0}
+.dfiles{display:block;color:var(--mut);line-height:1.6}.dfiles>span{display:block;overflow-wrap:anywhere}.dfiles a{white-space:nowrap}.dfiles .btn{min-height:0;padding:4px 10px;font-size:13px}
+@media(max-width:600px){.detail>.dhead{order:0}.detail>div:last-child{order:1}.detail>.dctl{order:2}.dbar{margin:0 0 12px;position:relative}.dots{position:static}.dots>div{right:0;width:auto;max-width:none}.dots>div button{min-height:46px;font-size:16px}}
 </style>
 <aside id="side"></aside><main><header><button class="mobile" onclick="side.classList.toggle('show')" aria-label="Menu">☰</button><label class="search"><span id="lens"></span><input type="search" id="q" placeholder="Hledat knihu, autora nebo sérii…" oninput="refresh()"></label><button class="btn" id="sync"></button><button class="btn primary" onclick="edit()" id="add"></button></header>
 <section class="hero" id="hero"><svg class="land" viewBox="0 0 700 260" preserveAspectRatio="none"><defs><linearGradient id="sun" x2="0" y2="1"><stop stop-color="#f8d699"/><stop offset="1" stop-color="#d79259"/></linearGradient></defs><circle cx="465" cy="127" r="95" fill="url(#sun)"/><g stroke="#efd6a5" fill="none" opacity=".35"><circle cx="465" cy="127" r="106"/><circle cx="465" cy="127" r="117"/><path d="M239 66h130m-81 8h90m189 13h103m-130 6h84"/></g><path fill="#74957b" d="M30 260L245 138 297 151 410 96 560 163 700 91V260"/><path fill="#4a7662" d="M0 260L150 188 230 169 309 182 442 137 579 174 700 124V260"/><path fill="#28584b" d="M0 260Q220 136 456 205L700 156V260"/><path fill="#123d36" d="M0 260Q370 247 515 226T700 175V260"/><g id="trees"></g></svg><div class="label">Právě čtu</div><h1>Já, legenda</h1>Richard Matheson　<span style="color:#f2d198">★ 80 %</span><br><button class="btn" onclick="detail(13)">Detail knihy　→</button><img id="featured" alt="Já, legenda"></section>
@@ -301,7 +304,7 @@ let body=join(dir),tail=new DataView(new ArrayBuffer(22));tail.setUint32(0,0x060
 return join([...parts,body,new Uint8Array(tail.buffer)])}
 return {convert,addCover,Unsupported}})()
 /* Folio ↔ MEGA. Runs after Folio's own script and shares its globals (books, save, detail, …). */
-const VERSION='3.2'
+const VERSION='3.3'
 const LIB_READ='1 - Ke čtení',LIB_FICTION='4 - Archiv beletrie',LIB_SERIES='5 - Série',LIB_NONFICTION='2 - Naučné',LIB_CLASSICS='3 - Česká klasika',STATE_DIR='Folio',STATE_FILE='zmeny.json',CATALOG_FILE='katalog.json.gz'
 const MEGA_OPTIONS=window.FOLIO_TEST||{}
 const base=new Map(books.map(b=>[b.id,b.c]))
@@ -465,7 +468,7 @@ let byPath=new Map,byName=new Map,at=new Map
 for(let b of books)for(let p of b.paths){let i=p.lastIndexOf('/'),k=fileKey(p.slice(i+1));byPath.set(norm(p.slice(0,i))+'/'+k,b);if(!byName.has(k))byName.set(k,b);else if(byName.get(k)!==b)byName.set(k,null)}
 for(let {p,x} of files()){
 let i=p.lastIndexOf('/'),k=fileKey(p.slice(i+1)),old=k.replace(/\.(epub|mobi)$/,'.pdb'),at0=norm(p.slice(0,i))+'/',was=seen?.get(x.nodeId),b=byPath.get(at0+k)||byPath.get(at0+old)||(was&&get(was[0]))
-if(!b){b=byName.get(k)||byName.get(old);if(b&&seen&&!was&&otherAuthor(b,p))b=null}
+if(!b){b=byName.get(k)||byName.get(old);if(b&&seen&&!was&&otherAuthor(b,p)&&!sameFile(b,x))b=null}
 if(!b){let parts=p.split('/'),folder=p.startsWith(LIB_FICTION+'/')&&parts.length>2?parts[1].split(', '):[]
 b={id:stableId(k+x.size),t:parts.at(-1).replace(allowed,'').replaceAll('_',' '),a:folder.length===2?folder[1]+'. '+folder[0]:'',s:'',n:'',d:'',paths:[],cats:[],found:true};books.push(b);byName.set(k,b)}
 if(!at.has(b))at.set(b,[]);at.get(b).push({p,x})}
@@ -480,6 +483,7 @@ if(fresh||seen)seen=new Map([...at].flatMap(([b,l])=>l.map(({p,x})=>[x.nodeId,[b
 }
 const authorDir=p=>p.startsWith(LIB_FICTION+'/')&&p.split('/').length>2?norm(p.split('/')[1]):''
 const otherAuthor=(b,p)=>{let here=authorDir(p),dirs=b.paths.map(authorDir).filter(Boolean);return !!here&&dirs.length>0&&!dirs.includes(here)}
+const sameFile=(b,x)=>[...seen].some(([id,v])=>{let n=v[0]===b.id&&cloud.files[id];return n&&n.size===x.size&&(n.attributes?.c||'')===(x.attributes?.c||'')})
 const keepSeen=()=>seen&&put('seen',{library:library.nodeId,nodes:[...seen]})
 async function loadSeen(){let s=await read('seen');seen=s?.library===library.nodeId?new Map(s.nodes):null;changes={gone:[],back:[],moved:[]}}
 
@@ -493,7 +497,7 @@ if(info.t)Object.assign(b,info)
 else{let m=b.t.split(/\s+-\s+/),who=new Set(books.filter(x=>x!==b&&x.a).map(x=>words(x.a)));if(m.length===2){if(who.has(words(m[1])))[b.t,b.a]=m;else if(who.has(words(m[0])))[b.a,b.t]=m}
 for(let [k,v] of Object.entries(info))b[k]=v}
 if(b.n)b.n=String(+b.n||b.n)
-let same=b.a&&twin(b)
+let same=b.a&&(twin(b)||nearTwin(b))
 if(same){books.splice(books.indexOf(b),1);for(let x of nodes)seen?.set(x.nodeId,[same.id,'']);same.paths=uniq([...same.paths,...b.paths]);index();return same}
 try{await enrich(b)}catch(e){console.error(e)}
 b.added=addedAt(b);delete b.found;return b}
@@ -728,6 +732,9 @@ else{let l=nodesOf.get(b.id)||[],n=l.find(x=>!isPdb(x)&&!within(x,LIB_READ))||l.
 if(elsewhere(b).length>stale.length)for(let n of stale)await move(n,cloud.trash)}
 const twin=b=>books.find(x=>x.id!==b.id&&norm(x.t)===norm(b.t)&&norm(b.t)&&words(x.a||'')===words(b.a||''))
 
+/* "T. Harris" in the catalogue and "Thomas Harris" in the file are one author. */
+const nearTwin=b=>{let k=authorKey(b.a),l=k?books.filter(x=>x.id!==b.id&&!x.found&&norm(x.t)&&norm(x.t)===norm(b.t)&&authorKey(x.a)===k):[];return l.length===1?l[0]:undefined}
+
 /* ---- one book kept as two records ---- */
 /* The first catalogue lists a copy in Série as another book. A joined record stays stored with "same" pointing at the
    kept one, because the catalogue file on MEGA would otherwise bring it back. */
@@ -748,7 +755,7 @@ link(b=>nodesOf.get(b.id).flatMap(n=>[bare(n)+'|'+n.size+who(b),...(n.attributes
 let copies=l.filter(b=>inSeries(b).length),names=new Set(copies.flatMap(b=>nodesOf.get(b.id).map(n=>bare(n)+who(b))))
 link(b=>nodesOf.get(b.id).map(n=>bare(n)+who(b)).filter(k=>names.has(k)))
 let sure=groups();for(let g of sure){l=l.filter(b=>!g.includes(b));l.push(g[0])}
-up=new Map(l.map(b=>[b,b]));link(b=>[...(norm(b.a||'')?['t'+who(b)]:[]),...nodesOf.get(b.id).map(n=>'f'+bare(n)+'|'+n.size)])
+up=new Map(l.map(b=>[b,b]));link(b=>[...(norm(b.a||'')?['t'+who(b)]:[]),...(norm(b.t)&&authorKey(b.a)?['a|'+norm(b.t)+'|'+authorKey(b.a)]:[]),...nodesOf.get(b.id).map(n=>'f'+bare(n)+'|'+n.size)])
 return {sure,maybe:groups()}}
 let doubleList=[]
 function doublesUI(note=''){
@@ -1202,10 +1209,6 @@ if(!dlg.open||!dlg.querySelector('#swap'))return
 if(!pic)return coverUI(id)
 coverFor=id;return takePicture(pic)}
 async function oldCover(id){let pic=oldCovers.get(id);oldCovers.delete(id);await setCover(id,pic);say('Vrácena původní obálka.')}
-function coverButton(id){
-let b=get(id),pic=dlg.querySelector('.detail .cover'),box=document.createElement('div');box.id='swap';box.dataset.id=id
-box.innerHTML='<button class="btn" title="Zkopírujte obrázek a klikněte sem, nebo stiskněte Cmd + V / Ctrl + V" onclick="pasteCover('+id+')">'+(b.c?'Vyměnit obálku':'Vložit obálku')+'</button>'+(oldCovers.has(id)?'<button class="btn" onclick="oldCover('+id+')">Vrátit původní</button>':'')
-pic.after(box);pic.onclick=()=>coverUI(id);pic.setAttribute('aria-label','Změnit obálku')}
 addEventListener('paste',e=>{
 if(!dlg.open)return
 let own=dlg.querySelector('#cover'),swap=dlg.querySelector('#swap'),field=dlg.querySelector('#form #pic');if(!own&&!swap&&!field)return
@@ -1323,7 +1326,7 @@ addEventListener('dragover',e=>e.preventDefault())
 addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer.files.length)addFiles(e.dataTransfer.files)})
 
 const folioSave=save,folioCard=card,folioDetail=detail,folioChange=change
-save=async function(b){b.mod=Date.now();await folioSave(b);await mark(b);if(!working&&!queued)say('Uloženo v prohlížeči.',2500)}
+save=async function(b){if(b.found){b.added=addedAt(b);delete b.found}b.mod=Date.now();await folioSave(b);await mark(b);if(!working&&!queued)say('Uloženo v prohlížeči.',2500)}
 change=async function(id,k,v){
 if(k!=='status')return folioChange(id,k,v)
 let b=get(id);if(v==='Dočteno'&&inReading(b)){detail(id);return leave(id,true)}
@@ -1333,10 +1336,10 @@ const RECENT='Naposledy přidané'
 /* The catalogue has no dates, so for its books the oldest copy on MEGA tells when they came. */
 function addedAt(b){let l=(nodesOf.get(b.id)||[]).map(n=>n.timestamp*1000);return b.added||(l.length?Math.min(...l):0)}
 const cameLater=b=>b.added||!base.has(b.id)
-const isNew=b=>!b.gone&&cameLater(b)&&addedAt(b)>Date.now()-14*864e5&&b.status!=='Dočteno'
+const isNew=b=>!b.old&&!b.gone&&cameLater(b)&&addedAt(b)>Date.now()-14*864e5&&b.status!=='Dočteno'
 const folioMatch=match,folioNav=nav,folioGo=go
 const waitingFor=b=>pending.has(b.id)||unsent.has(b.id)
-match=b=>b.gone&&(filter||page!=='Přečtené')?false:filter==='dir'?shelfOf(b)===value:!filter&&page===RECENT?!!cameLater(b):!filter&&page==='Ke čtení'?inReading(b):folioMatch(b)
+match=b=>b.gone&&(filter||page!=='Přečtené')?false:filter==='dir'?shelfOf(b)===value:!filter&&page===RECENT?!!cameLater(b)&&!b.old:!filter&&page==='Ke čtení'?inReading(b):folioMatch(b)
 nav=function(){folioNav();let l=[...side.querySelectorAll('.nav')],b=document.createElement('button'),n=books.filter(isNew).length
 l.find(x=>x.textContent.startsWith('Ke čtení')).querySelector('small').textContent=fmt(books.filter(b=>!b.gone&&inReading(b)).length)
 l.find(x=>x.textContent.startsWith('Série')).querySelector('small').textContent=fmt(new Set(books.filter(b=>!b.gone).map(shelfOf).filter(Boolean)).size)
@@ -1357,16 +1360,27 @@ return {cover:p.cover,add:uniq(add).filter(d=>!dirs.includes(d)),drop:uniq(drop)
 function plannedNote(b){
 let p=planned(b);if(!p||!(p.add.length||p.drop.length||p.cover))return waitingFor(b)?'<br><small>Změny čekají na synchronizaci s MEGA.</small>':''
 return '<span id="planned" style="display:block;margin-top:10px;background:var(--warn);border:1px solid var(--warnline);border-radius:9px;padding:9px 13px"><b>Čeká na synchronizaci s MEGA</b>'+p.add.map(d=>'<br>+ uloží se do: '+esc(d)).join('')+p.drop.map(d=>'<br>− odebere se z: '+esc(d)).join('')+(p.cover?'<br>+ do EPUB se vloží obálka, pokud v něm chybí':'')+'</span>'}
-detail=function(id){folioDetail(id);let b=get(id),hint=b.gone?null:suggestSeries(b),box=document.createElement('p');box.innerHTML=(isNew(b)?'<span class="tag" style="background:var(--key);color:#fff">Nová</span> Přidáno '+new Date(addedAt(b)).toLocaleDateString('cs')+'<br>':'')+(inReading(b)?'<b>V Ke čtení</b><br><button class="btn primary" onclick="leave('+id+',true)">Přečteno</button> <button class="btn" onclick="leave('+id+')">Vyřadit z Ke čtení</button>':(b.gone?'<b>Soubor už na MEGA není.</b><br>':'')+(b.readAt?'Přečteno '+new Date(b.readAt).toLocaleDateString('cs')+'<br>':'')+'<button class="btn" onclick="toRead('+id+')">Chci číst</button>')+(onlyReading(b)?' <button class="btn" onclick="shelve('+id+')">Zařadit do knihovny</button>':'')+(hint?'<br>Možná patří do série <b>'+esc(seriesNote(hint))+'</b> <button class="btn" id="hint">Zařadit</button>':'')+(pdbOnly(b)?' <button class="btn" onclick="sampleEpub('+id+')">Ukázka EPUB</button>':'')+(b.c?'':' <button class="btn" onclick="findCover('+id+')">Načíst obálku</button>')+'<small id="incover" style="display:block;margin-top:8px"></small>'+plannedNote(b);dlg.querySelector('.detail h2').before(box)
-let dk=dlg.querySelector('.detail a[href*="databazeknih.cz"]')
-if(b.slug&&!b.pct)dk.textContent='Otevřít na Databázi knih ↗'
-dk.insertAdjacentHTML('afterend',' <button class="link rate" onclick="ratePct('+id+')">'+(b.pct?'Upravit %':'Doplnit %')+'</button>')
-if(hint)box.querySelector('#hint').onclick=()=>takeSeries(id,hint.s,hint.n)
-let l=nodesOf.get(id)||[],out=[...dlg.querySelectorAll('small')].at(-1)
-if(l.length)out.innerHTML=l.map(n=>esc(trailIn(n))+'<br>'+megaLink(n,'Otevřít v MEGA')).join('<br><br>')
-coverNote(id);coverButton(id)
-let next=planned(b)?.add||[];if(next.length)out.innerHTML+=next.map(d=>'<br><br>'+esc(d)+' <b>(po synchronizaci)</b>').join('')
-tidyDetail()}
+async function notNew(id){let b=get(id);b.old=true;await save(b);detail(id)}
+/* Reading first: what changes the book waits behind the three dots. */
+detail=function(id){
+folioDetail(id);let b=get(id),box=dlg.querySelector('.detail'),hint=b.gone?null:suggestSeries(b),date=t=>new Date(t).toLocaleDateString('cs')
+let dk=box.querySelector('a[href*="databazeknih.cz"]');if(b.slug&&!b.pct)dk.textContent='Otevřít na Databázi knih ↗'
+let state=[isNew(b)&&'<span class="tag" style="background:var(--key);color:#fff">Nová</span> přidáno '+date(addedAt(b)),inReading(b)&&'<b>V Ke čtení</b>',b.gone&&'<b>Soubor už na MEGA není</b>',!inReading(b)&&b.readAt&&'přečteno '+date(b.readAt)].filter(Boolean)
+let menu=[['Upravit údaje',()=>edit(id)],[b.pct?'Upravit hodnocení v %':'Doplnit hodnocení v %',()=>ratePct(id)],[b.c?'Vyměnit obálku ze schránky':'Vložit obálku ze schránky',()=>pasteCover(id)],!b.c&&['Načíst obálku ze souboru',()=>findCover(id)],['Hledat v Google Books',()=>lookup(id)],inReading(b)&&['Vyřadit z Ke čtení',()=>leave(id)],onlyReading(b)&&['Zařadit do knihovny',()=>shelve(id)],pdbOnly(b)&&['Ukázka EPUB',()=>sampleEpub(id)],cameLater(b)&&!b.old&&['Není nová, odebrat z naposledy přidaných',()=>notNew(id)]].filter(Boolean)
+let bar=document.createElement('div');bar.className='dbar'
+bar.innerHTML=(inReading(b)?'<button class="btn primary" onclick="leave('+id+',true)">Přečteno</button>':'<button class="btn" onclick="toRead('+id+')">Chci číst</button>')+'<details class="dots"><summary class="btn" aria-label="Další možnosti" title="Další možnosti">⋯</summary><div>'+menu.map(([t],i)=>'<button data-i="'+i+'">'+t+'</button>').join('')+'</div></details>'+(state.length?'<span class="muted">'+state.join(' · ')+'</span>':'')
+let more=bar.querySelector('.dots');more.onclick=e=>{let x=e.target.closest('[data-i]');if(x){more.open=false;menu[x.dataset.i][1]()}}
+let notes=document.createElement('div');notes.className='dnotes'
+notes.innerHTML=(hint?'<p>Možná patří do série <b>'+esc(seriesNote(hint))+'</b>. <button class="link" id="hint">Zařadit</button></p>':'')+(oldCovers.has(id)?'<p>Obálka je vyměněná. <button class="link" onclick="oldCover('+id+')">Vrátit původní</button></p>':'')+plannedNote(b).replace(/^<br>/,'')
+if(hint)notes.querySelector('#hint').onclick=()=>takeSeries(id,hint.s,hint.n)
+dk.after(bar,notes);box.querySelector('.row').remove()
+box.id='swap';box.dataset.id=id
+let pic=box.querySelector('.cover');pic.onclick=()=>coverUI(id);pic.setAttribute('aria-label','Změnit obálku')
+let l=nodesOf.get(id)||[],next=planned(b)?.add||[],out=[...dlg.querySelectorAll('small')].at(-1);out.className='dfiles'
+if(l.length)out.innerHTML=l.map(n=>'<span>'+esc(trailIn(n))+' '+megaLink(n,'MEGA')+'</span>').join('')
+out.innerHTML+=next.map(d=>'<span>'+esc(d)+' <b>(po synchronizaci)</b></span>').join('')+'<span id="incover"></span>'
+coverNote(id);tidyDetail()}
+dlg.addEventListener('click',e=>{let m=dlg.querySelector('.dots[open]');if(m&&!m.contains(e.target))m.open=false})
 /* MEGA's site opens the parent folder when the address names a file. */
 const megaLink=(n,text)=>'<a target="_blank" rel="noopener noreferrer" href="https://mega.nz/fm/'+esc(n.nodeId)+'">'+text+' ↗</a>'
 
@@ -1418,7 +1432,7 @@ b.onclick=()=>{let k=Object.keys(THEMES);try{localStorage.folioTheme=k[(k.indexO
 function tidyDetail(){
 let d=dlg.querySelector('.detail');if(!d||innerWidth>600)return
 let [left,right]=d.children,head=document.createElement('div'),text=document.createElement('div'),h=right.querySelector('h2')
-let l=[h];for(let x=h.nextElementSibling;x&&l.length<6;x=x.nextElementSibling){l.push(x);if(x.classList.contains('rate')||x.tagName==='A'&&!x.nextElementSibling?.classList.contains('rate'))break}
+let l=[h];for(let x=h.nextElementSibling;x&&l.length<4;x=x.nextElementSibling){l.push(x);if(x.tagName==='A')break}
 head.className='dhead';text.append(...l);head.append(left.querySelector('.cover'),text);d.prepend(head)
 if(left.children.length)left.className='dctl';else left.remove()}
 /* ---- a read-only copy of the catalogue for other people ---- */
