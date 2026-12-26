@@ -314,7 +314,7 @@ let body=join(dir),tail=new DataView(new ArrayBuffer(22));tail.setUint32(0,0x060
 return join([...parts,body,new Uint8Array(tail.buffer)])}
 return {convert,addCover,Unsupported}})()
 /* Folio ↔ MEGA. Runs after Folio's own script and shares its globals (books, save, detail, …). */
-const VERSION='2.7'
+const VERSION='2.8'
 const LIB_READ='1 - Ke čtení',LIB_FICTION='4 - Archiv beletrie',LIB_SERIES='5 - Série',LIB_NONFICTION='2 - Naučné',LIB_CLASSICS='3 - Česká klasika',STATE_DIR='Folio',STATE_FILE='zmeny.json',CATALOG_FILE='katalog.json.gz'
 const MEGA_OPTIONS=window.FOLIO_TEST||{}
 const base=new Map(books.map(b=>[b.id,b.c]))
@@ -473,6 +473,7 @@ function stableId(key){let h=2166136261;for(let c of key)h=Math.imul(h^c.codePoi
 /* What the last listing held: node -> [book, path]. Told apart from it, a manual change on MEGA can be recognised. */
 let seen=null,changes={gone:[],back:[],moved:[]},lastChanges=''
 function index(fresh){
+dropJoined()
 let byPath=new Map,byName=new Map,at=new Map
 for(let b of books)for(let p of b.paths){let i=p.lastIndexOf('/'),k=fileKey(p.slice(i+1));byPath.set(norm(p.slice(0,i))+'/'+k,b);if(!byName.has(k))byName.set(k,b);else if(byName.get(k)!==b)byName.set(k,null)}
 for(let {p,x} of files()){
@@ -614,6 +615,7 @@ async function squeeze(data,Stream){return new Uint8Array(await new Response(new
 function useCatalog(list){
 let have=new Set(books.map(b=>b.id))
 for(let x of list){base.set(x.id,x.c);if(!have.has(x.id))books.push({...x})}
+dropJoined()
 featured.src=get(13)?.c||''}
 async function syncCatalog(){
 let node=stateDirs().flatMap(kids).find(x=>x.name===CATALOG_FILE)
@@ -738,6 +740,52 @@ if(stale.length)await move(stale.shift(),dir)
 else{let l=nodesOf.get(b.id)||[],n=l.find(x=>!isPdb(x)&&!within(x,LIB_READ))||l.find(x=>!isPdb(x))||l[0];if(!n)throw Error('soubor knihy na MEGA není.');await copy(n,dir)}}}
 if(elsewhere(b).length>stale.length)for(let n of stale)await move(n,cloud.trash)}
 const twin=b=>books.find(x=>x.id!==b.id&&norm(x.t)===norm(b.t)&&norm(b.t)&&words(x.a||'')===words(b.a||''))
+
+/* ---- one book kept as two records ---- */
+/* The first catalogue lists a copy in Série as another book. A joined record stays stored with "same" pointing at the
+   kept one, because the catalogue file on MEGA would otherwise bring it back. */
+const joined=new Map
+function dropJoined(){
+for(let b of books)if(b.same!==undefined)joined.set(b.id,b.same)
+if(!joined.size)return
+let ids=new Set(books.map(b=>b.id)),kept=id=>{for(let n=0;joined.has(id)&&n<20;n++)id=joined.get(id);return id}
+for(let i=books.length;i--;){let id=books[i].id,k=kept(id);if(k!==id&&ids.has(k))books.splice(i,1)}}
+const inSeriesOnly=b=>b.paths.length>0&&b.paths.every(p=>p.startsWith(LIB_SERIES+'/'))
+const keeperFirst=(x,y)=>inSeriesOnly(x)-inSeriesOnly(y)||x.paths.every(p=>p.startsWith(LIB_READ+'/'))-y.paths.every(p=>p.startsWith(LIB_READ+'/'))||x.id-y.id
+function doubles(){
+let l=books.filter(b=>!b.gone&&!b.found&&nodesOf.has(b.id)),up=new Map(l.map(b=>[b,b])),top=b=>{while(up.get(b)!==b)b=up.get(b);return b}
+let link=keys=>{let m=new Map;for(let b of l)for(let k of new Set(keys(b))){if(m.has(k))up.set(top(b),top(m.get(k)));else m.set(k,b)}}
+let groups=()=>{let m=new Map;for(let b of l){let k=top(b);if(!m.has(k))m.set(k,[]);m.get(k).push(b)}return [...m.values()].filter(g=>g.length>1).map(g=>g.sort(keeperFirst))}
+let bare=n=>fileKey(n.name).replace(/\.[a-z0-9]+$/,''),who=b=>'|'+norm(b.t)+'|'+words(b.a||'')
+link(b=>nodesOf.get(b.id).flatMap(n=>[bare(n)+'|'+n.size+who(b),...(n.attributes?.c?[n.attributes.c+n.size+who(b)]:[])]))
+let copies=l.filter(b=>inSeries(b).length),names=new Set(copies.flatMap(b=>nodesOf.get(b.id).map(n=>bare(n)+who(b))))
+link(b=>nodesOf.get(b.id).map(n=>bare(n)+who(b)).filter(k=>names.has(k)))
+let sure=groups();for(let g of sure){l=l.filter(b=>!g.includes(b));l.push(g[0])}
+up=new Map(l.map(b=>[b,b]));link(b=>[...(norm(b.a||'')?['t'+who(b)]:[]),...nodesOf.get(b.id).map(n=>'f'+bare(n)+'|'+n.size)])
+return {sure,maybe:groups()}}
+let doubleList=[]
+function doublesUI(note=''){
+if(!needCloud())return
+index();let {sure,maybe}=doubles(),busy=g=>g.some(b=>pending.has(b.id));doubleList=[...sure,...maybe]
+let row=(g,i)=>'<label style="display:block;padding:7px 0;border-top:1px solid #cfd3ca"><input type="checkbox" data-g="'+i+'"'+(i<sure.length&&!busy(g)?' checked':'')+(busy(g)?' disabled':'')+'> <b>'+esc(g[0].t)+'</b> '+esc(uniq(g.map(b=>b.a).filter(Boolean)).join(' / '))+(busy(g)?' <small>(nejdřív synchronizujte)</small>':'')+g.flatMap(b=>b.paths).map(p=>'<br><small class="muted">'+esc(p)+'</small>').join('')+'</label>'
+modal('<div id="doubles"><h2>Spojit duplicity</h2>'+(note?'<p><b>'+esc(note)+'</b></p>':'')+(doubleList.length?'<p>Z každé skupiny bude v katalogu jedna kniha, u které uvidíte všechna umístění. Soubory na MEGA zůstanou, kde jsou.</p>'+(sure.length?'<h3>Stejná kniha ('+sure.length+')</h3>'+sure.map(row).join(''):'')+(maybe.length?'<h3>Možná stejná kniha ('+maybe.length+')</h3><p class="muted">Sedí název a autor, nebo soubor, ale ne všechno. Zaškrtněte jen ty, které k sobě opravdu patří.</p>'+maybe.map((g,i)=>row(g,i+sure.length)).join(''):'')+'<p><button class="btn primary" id="djoin"></button> <button class="btn" onclick="cloudUI()">Zpět</button></p>':'<p>Žádné další duplicity jsem nenašel.</p><button class="btn" onclick="cloudUI()">Zpět</button>')+'</div>')
+let btn=dlg.querySelector('#djoin');if(!btn)return
+let count=()=>{let n=dlg.querySelectorAll('[data-g]:checked').length;btn.textContent='Spojit vybrané ('+n+')';btn.disabled=!n}
+dlg.querySelector('#doubles').onchange=count;count()
+btn.onclick=()=>{let l=[...dlg.querySelectorAll('[data-g]:checked')].map(x=>doubleList[x.dataset.g].map(b=>b.id));run('Spojuji duplicity…',async()=>{let n=await joinBooks(l);doublesUI('Spojeno: '+plural(n,'kniha','knihy','knih')+'.');return 'Spojeno: '+plural(n,'kniha','knihy','knih')+'. Změny pošlete na MEGA tlačítkem Synchronizovat.'})}}
+async function joinBooks(list){
+let n=0
+for(let ids of list){
+let [keep,...rest]=ids.map(get);if(!keep||!rest.length||rest.includes(undefined)||[keep,...rest].some(b=>pending.has(b.id)))continue
+let states=['Nepřečteno','Čtu','Dočteno']
+for(let b of rest){
+if(!norm(keep.s||'')&&norm(b.s||'')){keep.s=b.s;keep.n=b.n||''}else if(norm(keep.s||'')===norm(b.s||'')&&!keep.n)keep.n=b.n||''
+for(let k of ['d','c','a','slug','pct','pub','year','my','fav','readAt'])if(!keep[k]&&b[k])keep[k]=b[k]
+if(states.indexOf(b.status)>states.indexOf(keep.status))keep.status=b.status
+keep.paths=uniq([...keep.paths,...b.paths]);keep.cats=uniq([...keep.cats,...b.cats])
+b.same=keep.id;b.mod=Date.now();delete b.search;await put(b.id,b);await mark(b)}
+keep.mod=Date.now();delete keep.search;await put(keep.id,keep);await mark(keep);n++}
+index();await keepSeen();nav();render();return n}
 
 /* ---- duplicates and series ---- */
 const authorKey=a=>{let [last,first]=authorFolder(a||'').split(', ');return last?norm(last)+' '+norm(first||'').slice(0,1):''}
@@ -1244,7 +1292,7 @@ function cloudButton(){banner();sync.innerHTML=icon('sync')+'<span class="wide">
 async function cloudUI(why){
 let missing=cloud&&library?(await read('missing')||[]).map(get).filter(b=>b&&!nodesOf.has(b.id)&&!b.gone).length:0,found=books.filter(b=>b.found).length
 side.classList.remove('show')
-if(cloud&&library)return modal('<div id="cloud"><h2>MEGA</h2><p>Připojeno: '+esc(cloud.name||cloud.options.email||'')+(cloud.options.email&&cloud.options.email!==cloud.name?'<br>Účet: '+esc(cloud.options.email):'')+'<br>Knihovna: '+esc(trail(library)||'kořen MEGA')+'<br>Složek '+STATE_DIR+' v knihovně: '+kids(library).filter(x=>x.directory&&norm(x.name||'')===norm(STATE_DIR)).length+' · verze Folia '+VERSION+'<br>Souborů s knihami: '+fmt(files().length)+'</p><div class="row"><button class="btn primary" onclick="syncNow()">Synchronizovat s MEGA</button>'+(found>AUTO_LIMIT?'<button class="btn" onclick="syncNow(true)">Načíst údaje nových knih ('+fmt(found)+')</button>':'')+(missing?'<button class="btn" onclick="hideMissing()">Odebrat z katalogu chybějící knihy ('+fmt(missing)+')</button>':'')+'<button class="btn" onclick="convertUI()">Převést PDB na EPUB</button><button class="btn" onclick="coversUI()">Obálky do EPUB</button><button class="btn" onclick="shareUI()">Sdílet katalog</button><button class="btn" onclick="findSeriesUI()">Najít série</button><button class="btn" onclick="seriesUI()">Doplnit složky sérií</button><button class="btn" onclick="blurbUI()">Doplnit anotace a údaje</button><button class="btn" onclick="reportUI()">Diagnostika</button><button class="btn" onclick="signOut()">Odhlásit</button></div>'+(lastChanges?'<h3>Poslední změny na MEGA</h3><p style="white-space:pre-line">'+esc(lastChanges)+'</p>':'')+'<p class="muted">Knihy, které přidáte, přesunete nebo smažete přímo v MEGA, se do katalogu promítnou samy do několika minut nebo hned tlačítkem. Vaše změny ve Foliu se na MEGA zapíšou, až zvolíte Synchronizovat. Katalog, obálky, stavy a úpravy se ukládají na MEGA do složky „'+STATE_DIR+'“. Vyřazené knihy končí v koši MEGA, odkud je můžete obnovit.</p>'+(stateDirs().length>1?'<p><button class="btn" onclick="run(\'Slučuji složky…\',async()=>{await resync();await joinStateDirs();await pushState();cloudUI();return \'Složky jsou sloučené.\'})">Sloučit složky '+STATE_DIR+' ('+stateDirs().length+')</button></p>':'')+'</div>')
+if(cloud&&library)return modal('<div id="cloud"><h2>MEGA</h2><p>Připojeno: '+esc(cloud.name||cloud.options.email||'')+(cloud.options.email&&cloud.options.email!==cloud.name?'<br>Účet: '+esc(cloud.options.email):'')+'<br>Knihovna: '+esc(trail(library)||'kořen MEGA')+'<br>Složek '+STATE_DIR+' v knihovně: '+kids(library).filter(x=>x.directory&&norm(x.name||'')===norm(STATE_DIR)).length+' · verze Folia '+VERSION+'<br>Souborů s knihami: '+fmt(files().length)+'</p><div class="row"><button class="btn primary" onclick="syncNow()">Synchronizovat s MEGA</button>'+(found>AUTO_LIMIT?'<button class="btn" onclick="syncNow(true)">Načíst údaje nových knih ('+fmt(found)+')</button>':'')+(missing?'<button class="btn" onclick="hideMissing()">Odebrat z katalogu chybějící knihy ('+fmt(missing)+')</button>':'')+'<button class="btn" onclick="convertUI()">Převést PDB na EPUB</button><button class="btn" onclick="coversUI()">Obálky do EPUB</button><button class="btn" onclick="shareUI()">Sdílet katalog</button><button class="btn" onclick="findSeriesUI()">Najít série</button><button class="btn" onclick="doublesUI()">Spojit duplicity</button><button class="btn" onclick="seriesUI()">Doplnit složky sérií</button><button class="btn" onclick="blurbUI()">Doplnit anotace a údaje</button><button class="btn" onclick="reportUI()">Diagnostika</button><button class="btn" onclick="signOut()">Odhlásit</button></div>'+(lastChanges?'<h3>Poslední změny na MEGA</h3><p style="white-space:pre-line">'+esc(lastChanges)+'</p>':'')+'<p class="muted">Knihy, které přidáte, přesunete nebo smažete přímo v MEGA, se do katalogu promítnou samy do několika minut nebo hned tlačítkem. Vaše změny ve Foliu se na MEGA zapíšou, až zvolíte Synchronizovat. Katalog, obálky, stavy a úpravy se ukládají na MEGA do složky „'+STATE_DIR+'“. Vyřazené knihy končí v koši MEGA, odkud je můžete obnovit.</p>'+(stateDirs().length>1?'<p><button class="btn" onclick="run(\'Slučuji složky…\',async()=>{await resync();await joinStateDirs();await pushState();cloudUI();return \'Složky jsou sloučené.\'})">Sloučit složky '+STATE_DIR+' ('+stateDirs().length+')</button></p>':'')+'</div>')
 modal('<div id="cloud"><h2>Přihlásit k MEGA</h2>'+(typeof why==='string'?'<p>'+esc(why)+'</p>':'')+'<form id="login"><label class="field">E-mail<input name="email" type="email" autocomplete="username" required></label><label class="field">Heslo<input name="password" type="password" autocomplete="current-password" required></label><label class="field">Kód dvoufázového ověření (jen pokud ho používáte)<input name="code" inputmode="numeric" autocomplete="one-time-code"></label><p><label><input type="checkbox" name="stay"> Zůstat přihlášen(a) v tomto prohlížeči</label></p><p class="muted">Heslo se posílá jen MEGA a nikam se neukládá. Když zůstanete přihlášen(a), uloží se do prohlížeče klíč k celému účtu, proto to zapínejte jen na svém zařízení.</p><button class="btn primary">Přihlásit</button><p id="loginout" role="status"></p></form></div>')
 let f=dlg.querySelector('#login');f.onsubmit=e=>{e.preventDefault();let b=f.querySelector('button'),out=f.querySelector('#loginout');b.disabled=true;b.textContent='Přihlašuji…';out.textContent=working?'Čekám, až doběhne předchozí krok…':'Ověřuji účet u MEGA. Může to trvat i půl minuty.'
 run('Přihlašuji…',()=>{out.textContent='Ověřuji účet u MEGA. Může to trvat i půl minuty.';return signIn(f)}).then(()=>{b.disabled=false;b.textContent='Přihlásit'})}}
@@ -1420,5 +1468,5 @@ else if(!kept.katalog)grid.innerHTML='<p><b>Katalog se nepodařilo načíst.</b>
 else say('Novější verzi katalogu se nepodařilo načíst, ukazuji tu z minula.',8000)}}
 
 folioReady.catch(()=>{grid.innerHTML='<p><b>Tady stránka nefunguje.</b> Okno nedovoluje ukládat data ani se připojit k MEGA, nejspíš jde jen o náhled. Otevřete stažený soubor v Chromu.</p>';sync.disabled=add.disabled=true})
-folioReady.then(async()=>{if(guest)return openGuest();let w=await read('waiting');if(w){unsent=new Map(w.unsent);pending=new Map(w.pending)}booksKey=await read('booksKey')||'';inFile=new Map(await read('inFile')||[]);asked=new Set(await read('asked')||[]);finds=await read('finds')||[];want={...want,...await read('want')};let kept=embedded.length?null:await read('katalog');if(kept){useCatalog(kept.books);nav()}cloudButton();render();let s=await read('megaSession');if(s)run('Připojuji MEGA…',()=>connect(MegaJS.Storage.fromJSON({...JSON.parse(s),options:{...JSON.parse(s).options,...MEGA_OPTIONS}})))})
+folioReady.then(async()=>{if(guest)return openGuest();let w=await read('waiting');if(w){unsent=new Map(w.unsent);pending=new Map(w.pending)}booksKey=await read('booksKey')||'';inFile=new Map(await read('inFile')||[]);asked=new Set(await read('asked')||[]);finds=await read('finds')||[];want={...want,...await read('want')};let kept=embedded.length?null:await read('katalog');if(kept){useCatalog(kept.books)}dropJoined();nav();cloudButton();render();let s=await read('megaSession');if(s)run('Připojuji MEGA…',()=>connect(MegaJS.Storage.fromJSON({...JSON.parse(s),options:{...JSON.parse(s).options,...MEGA_OPTIONS}})))})
 </script></html>
