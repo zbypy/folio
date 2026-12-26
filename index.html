@@ -304,7 +304,7 @@ let body=join(dir),tail=new DataView(new ArrayBuffer(22));tail.setUint32(0,0x060
 return join([...parts,body,new Uint8Array(tail.buffer)])}
 return {convert,addCover,Unsupported}})()
 /* Folio ↔ MEGA. Runs after Folio's own script and shares its globals (books, save, detail, …). */
-const VERSION='3.3'
+const VERSION='3.4'
 const LIB_READ='1 - Ke čtení',LIB_FICTION='4 - Archiv beletrie',LIB_SERIES='5 - Série',LIB_NONFICTION='2 - Naučné',LIB_CLASSICS='3 - Česká klasika',STATE_DIR='Folio',STATE_FILE='zmeny.json',CATALOG_FILE='katalog.json.gz'
 const MEGA_OPTIONS=window.FOLIO_TEST||{}
 const base=new Map(books.map(b=>[b.id,b.c]))
@@ -1188,7 +1188,7 @@ coverUI(id,true);return 'V souboru obálka není.'})}
 let coverFor=0
 function coverUI(id,looked){
 let b=get(id);coverFor=id
-modal('<div id="cover"><h2>Vložit obálku</h2><p>'+esc(b.t)+(looked?'. V souboru knihy obálka není.':'')+'</p><ol><li><a target="_blank" rel="noreferrer" href="'+esc(dkUrl(b))+'">Otevřete knihu na Databázi knih ↗</a></li><li>Na obálku klikněte pravým tlačítkem (na mobilu na ní podržte prst) a zvolte <b>Kopírovat obrázek</b>.</li><li>Vraťte se sem a stiskněte <b>Cmd + V</b> (na Windows Ctrl + V), nebo:<br><button class="btn" style="margin-top:8px" onclick="pasteHere()">Vložit ze schránky</button></li></ol><p class="muted">Obrázek zmenším, aby zabral jen asi 15 až 35 kB.</p><label class="field">Nebo vyberte obrázek z počítače<input type="file" id="picfile" accept="image/*"></label><p id="picout" role="status"></p><button class="btn" onclick="detail('+id+')">Zpět</button></div>')
+modal('<div id="cover"><h2>'+(b.c?'Vyměnit':'Vložit')+' obálku</h2><p>'+esc(b.t)+(looked?'. V souboru knihy obálka není.':'')+'</p><ol><li><a target="_blank" rel="noreferrer" href="'+esc(dkUrl(b))+'">Otevřete knihu na Databázi knih ↗</a></li><li>Na obálku klikněte pravým tlačítkem (na mobilu na ní podržte prst) a zvolte <b>Kopírovat obrázek</b>.</li><li>Vraťte se sem a stiskněte <b>Cmd + V</b> (na Windows Ctrl + V), nebo:<br><button class="btn" style="margin-top:8px" onclick="pasteHere()">Vložit ze schránky</button></li></ol><p class="muted">Obrázek zmenším, aby zabral jen asi 15 až 35 kB.</p><label class="field">Nebo vyberte obrázek z počítače<input type="file" id="picfile" accept="image/*"></label><p id="picout" role="status"></p><button class="btn" onclick="detail('+id+')">Zpět</button></div>')
 dlg.querySelector('#picfile').onchange=e=>takePicture(e.target.files[0])}
 async function takePicture(file){
 if(!file)return
@@ -1199,15 +1199,9 @@ if(epubsOf(get(id)).length)await plan(get(id),{cover:true})
 detail(id)}catch(e){console.error(e);picNote('Tenhle obrázek neumím otevřít. Zkuste jiný.')}}
 const oldCovers=new Map
 const picNote=t=>{let out=dlg.querySelector('#picout');if(out)out.textContent=t;else say(t)}
-/* Where the browser refuses to hand over the clipboard, the window with instructions takes over. */
 async function clipPicture(){
 try{for(let item of await navigator.clipboard.read()){let type=item.types.find(t=>t.startsWith('image/'));if(type)return await item.getType(type)}}catch(e){console.warn(e)}}
 async function pasteHere(){let pic=await clipPicture();if(!dlg.querySelector('#cover'))return;pic?takePicture(pic):picNote('Obrázek ve schránce není, nebo ho prohlížeč nedovolil přečíst. Zkuste Cmd + V / Ctrl + V.')}
-async function pasteCover(id){
-let pic=await clipPicture()
-if(!dlg.open||!dlg.querySelector('#swap'))return
-if(!pic)return coverUI(id)
-coverFor=id;return takePicture(pic)}
 async function oldCover(id){let pic=oldCovers.get(id);oldCovers.delete(id);await setCover(id,pic);say('Vrácena původní obálka.')}
 addEventListener('paste',e=>{
 if(!dlg.open)return
@@ -1366,7 +1360,7 @@ detail=function(id){
 folioDetail(id);let b=get(id),box=dlg.querySelector('.detail'),hint=b.gone?null:suggestSeries(b),date=t=>new Date(t).toLocaleDateString('cs')
 let dk=box.querySelector('a[href*="databazeknih.cz"]');if(b.slug&&!b.pct)dk.textContent='Otevřít na Databázi knih ↗'
 let state=[isNew(b)&&'<span class="tag" style="background:var(--key);color:#fff">Nová</span> přidáno '+date(addedAt(b)),inReading(b)&&'<b>V Ke čtení</b>',b.gone&&'<b>Soubor už na MEGA není</b>',!inReading(b)&&b.readAt&&'přečteno '+date(b.readAt)].filter(Boolean)
-let menu=[['Upravit údaje',()=>edit(id)],[b.pct?'Upravit hodnocení v %':'Doplnit hodnocení v %',()=>ratePct(id)],[b.c?'Vyměnit obálku ze schránky':'Vložit obálku ze schránky',()=>pasteCover(id)],!b.c&&['Načíst obálku ze souboru',()=>findCover(id)],['Hledat v Google Books',()=>lookup(id)],inReading(b)&&['Vyřadit z Ke čtení',()=>leave(id)],onlyReading(b)&&['Zařadit do knihovny',()=>shelve(id)],pdbOnly(b)&&['Ukázka EPUB',()=>sampleEpub(id)],cameLater(b)&&!b.old&&['Není nová, odebrat z naposledy přidaných',()=>notNew(id)]].filter(Boolean)
+let menu=[['Upravit údaje',()=>edit(id)],[b.pct?'Upravit hodnocení v %':'Doplnit hodnocení v %',()=>ratePct(id)],[b.c?'Vyměnit obálku':'Vložit obálku',()=>coverUI(id)],!b.c&&['Načíst obálku ze souboru',()=>findCover(id)],['Hledat v Google Books',()=>lookup(id)],inReading(b)&&['Vyřadit z Ke čtení',()=>leave(id)],onlyReading(b)&&['Zařadit do knihovny',()=>shelve(id)],pdbOnly(b)&&['Ukázka EPUB',()=>sampleEpub(id)],cameLater(b)&&!b.old&&['Není nová, odebrat z naposledy přidaných',()=>notNew(id)]].filter(Boolean)
 let bar=document.createElement('div');bar.className='dbar'
 bar.innerHTML=(inReading(b)?'<button class="btn primary" onclick="leave('+id+',true)">Přečteno</button>':'<button class="btn" onclick="toRead('+id+')">Chci číst</button>')+'<details class="dots"><summary class="btn" aria-label="Další možnosti" title="Další možnosti">⋯</summary><div>'+menu.map(([t],i)=>'<button data-i="'+i+'">'+t+'</button>').join('')+'</div></details>'+(state.length?'<span class="muted">'+state.join(' · ')+'</span>':'')
 let more=bar.querySelector('.dots');more.onclick=e=>{let x=e.target.closest('[data-i]');if(x){more.open=false;menu[x.dataset.i][1]()}}
