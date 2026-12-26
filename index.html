@@ -314,7 +314,7 @@ let body=join(dir),tail=new DataView(new ArrayBuffer(22));tail.setUint32(0,0x060
 return join([...parts,body,new Uint8Array(tail.buffer)])}
 return {convert,addCover,Unsupported}})()
 /* Folio ↔ MEGA. Runs after Folio's own script and shares its globals (books, save, detail, …). */
-const VERSION='2.6'
+const VERSION='2.7'
 const LIB_READ='1 - Ke čtení',LIB_FICTION='4 - Archiv beletrie',LIB_SERIES='5 - Série',LIB_NONFICTION='2 - Naučné',LIB_CLASSICS='3 - Česká klasika',STATE_DIR='Folio',STATE_FILE='zmeny.json',CATALOG_FILE='katalog.json.gz'
 const MEGA_OPTIONS=window.FOLIO_TEST||{}
 const base=new Map(books.map(b=>[b.id,b.c]))
@@ -809,46 +809,106 @@ let t=norm(title),who=norm(surname(b.a)),fits=v=>{let x=norm(v.title||''),full=n
 return !!x&&(!who||norm((v.authors||[]).join(' ')).split(' ').includes(who.split(' ').at(-1)))&&(x===t||full===t||full.startsWith(t+' ')||(who&&x.length>5&&(' '+t+' ').includes(' '+x+' ')))}
 let score=v=>(norm(v.title)===t?4:0)+(v.language==='cs'?3:0)+(v.description?2:0)+(v.imageLinks?1:0)
 return list.filter(fits).sort((x,y)=>score(y)-score(x))}
+async function volumesFor(b){
+let title=b.t.replace(/[\[(].*?[\])]/g,' ').replace(/\s+/g,' ').trim(),who=surname(b.a),l=bestVolume(b,title,await askGoogle('intitle:"'+title.replace(/"/g,'')+'"'+(who?' inauthor:"'+who+'"':'')))
+if(!l.some(v=>v.description))l=l.concat(bestVolume(b,title,await askGoogle(title+' '+(b.a||''))))
+return l}
+/* One edition from Google as plain fields of a book. */
+function offer(v){
+let pic=v.imageLinks?.thumbnail||'',year=String(v.publishedDate||'').slice(0,4)
+return {t:(v.title||'').trim(),a:(v.authors||[]).join(', '),d:(v.description||'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,4000),c:/^https?:\/\/books\.google\./.test(pic)?pic.replace(/^http:/,'https:'):'',pub:v.publisher||'',year:/^\d{4}$/.test(year)?year:''}}
+/* The best match, with an annotation and a cover borrowed from another edition when it has none. */
+const bestOffer=l=>({...l[0],d:l.find(x=>x.d)?.d||'',c:l.find(x=>x.c)?.c||''})
 /* Fills in only what is missing; returns whether anything was found. */
 async function enrich(b){
 if((b.d&&b.c)||!norm(b.t))return false
-let title=b.t.replace(/[\[(].*?[\])]/g,' ').replace(/\s+/g,' ').trim(),who=surname(b.a),l=bestVolume(b,title,await askGoogle('intitle:"'+title.replace(/"/g,'')+'"'+(who?' inauthor:"'+who+'"':'')))
-if(!l.some(v=>v.description))l=l.concat(bestVolume(b,title,await askGoogle(title+' '+(b.a||''))))
-let d=!b.d&&l.find(v=>v.description),pic=!b.c&&l.map(v=>v.imageLinks?.thumbnail||'').find(u=>/^https?:\/\/books\.google\./.test(u))
-if(d)b.d=d.description.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(0,4000)
-if(pic)b.c=pic.replace(/^http:/,'https:')
+let l=(await volumesFor(b)).map(offer);if(!l.length)return false
+let x=bestOffer(l),d=!b.d&&x.d,pic=!b.c&&x.c
+if(d)b.d=d
+if(pic)b.c=pic
 return !!(d||pic)}
 let blurbTodo=[],asked=new Set
 let blurbPick=new Set
+let blurbKind='d'
 function blurbUI(){
 if(!needCloud())return
-blurbTodo=books.filter(b=>!b.d&&b.a&&nodesOf.has(b.id)).sort((x,y)=>(inReading(y)-inReading(x))||(!!cameLater(y)-!!cameLater(x))||(asked.has(x.id)-asked.has(y.id))||(pdbOnly(x)-pdbOnly(y))||cmp(x.t,y.t));blurbPick=new Set
+blurbTodo=books.filter(b=>(blurbKind==='all'||!b[blurbKind])&&b.a&&nodesOf.has(b.id)).sort((x,y)=>(inReading(y)-inReading(x))||(!!cameLater(y)-!!cameLater(x))||(asked.has(x.id)-asked.has(y.id))||(pdbOnly(x)-pdbOnly(y))||cmp(x.t,y.t));blurbPick=new Set
 let reading=blurbTodo.filter(inReading),fresh=blurbTodo.filter(b=>!inReading(b)&&isNew(b))
-modal('<div id="blurb"><h2>Doplnit anotace</h2><p>Knih bez anotace: <b>'+fmt(blurbTodo.length)+'</b>. Anotace a chybějící obálky hledám v Google Books podle názvu a autora.</p><form id="gkey"><label class="field">Vlastní klíč Google Books<input name="k" type="password" autocomplete="off" value="'+esc(booksKey)+'"></label><p class="muted">Je zdarma. Bez něj Google většinou odpoví, že je vyčerpaný denní limit. Klíč zůstává jen v tomto prohlížeči. <button class="btn">Uložit klíč</button></p></form>'+(blurbTodo.length?'<h3>Vyberte knihy</h3><label class="field">Hledat název, autora nebo sérii<input id="bq" type="search" autocomplete="off"></label><div class="row">'+(reading.length?'<button class="btn" data-set="r">Označit Ke čtení ('+reading.length+')</button>':'')+(fresh.length?'<button class="btn" data-set="n">Označit nově přidané ('+fresh.length+')</button>':'')+'<button class="btn" data-set="s">Označit zobrazené</button><button class="btn" data-set="">Zrušit výběr</button></div><div id="blist" style="max-height:260px;overflow:auto;border:1px solid #cfd3ca;border-radius:9px;padding:6px 12px;margin:10px 0"></div><div class="row"><button class="btn primary" id="bgo"></button><button class="btn" id="ball">Doplnit všechny ('+fmt(blurbTodo.length)+')</button></div>':'')+'<div id="pdbout"></div></div>')
+modal('<div id="blurb"><h2>Doplnit anotace a další údaje</h2>'+(finds.length?'<p><b>Nalezené údaje čekají na kontrolu: '+plural(finds.length,'kniha','knihy','knih')+'.</b> <button class="btn primary" onclick="reviewUI()">Zobrazit náhled</button></p>':'')+'<p>Anotace, obálky, názvy a autory hledám v Google Books. Nic neuložím, dokud si to neprohlédnete a nevyberete.</p><p><label>Knihy: <select id="bkind">'+[['d','bez anotace'],['c','bez obálky'],['all','všechny']].map(([k,l])=>'<option value="'+k+'"'+(k===blurbKind?' selected':'')+'>'+l+'</option>').join('')+'</select></label> <b>'+fmt(blurbTodo.length)+'</b></p><form id="gkey"><label class="field">Vlastní klíč Google Books<input name="k" type="password" autocomplete="off" value="'+esc(booksKey)+'"></label><p class="muted">Je zdarma. Bez něj Google většinou odpoví, že je vyčerpaný denní limit. Klíč zůstává jen v tomto prohlížeči. <button class="btn">Uložit klíč</button></p></form>'+(blurbTodo.length?'<h3>Vyberte knihy</h3><label class="field">Hledat název, autora nebo sérii<input id="bq" type="search" autocomplete="off"></label><div class="row">'+(reading.length?'<button class="btn" data-set="r">Označit Ke čtení ('+reading.length+')</button>':'')+(fresh.length?'<button class="btn" data-set="n">Označit nově přidané ('+fresh.length+')</button>':'')+'<button class="btn" data-set="s">Označit zobrazené</button><button class="btn" data-set="">Zrušit výběr</button></div><div id="blist" style="max-height:260px;overflow:auto;border:1px solid #cfd3ca;border-radius:9px;padding:6px 12px;margin:10px 0"></div><div class="row"><button class="btn primary" id="bgo"></button>'+(blurbKind==='all'?'':'<button class="btn" id="ball">Najít všechny ('+fmt(blurbTodo.length)+')</button>')+'</div>':'')+'<div id="pdbout"></div></div>')
 dlg.querySelector('#gkey').onsubmit=async e=>{e.preventDefault();booksKey=e.target.k.value.trim();await put('booksKey',booksKey);say(booksKey?'Klíč je uložený.':'Klíč je odebraný.')}
+dlg.querySelector('#bkind').onchange=e=>{blurbKind=e.target.value;blurbUI()}
 if(!blurbTodo.length)return
 let box=dlg.querySelector('#blist'),q=dlg.querySelector('#bq'),go=dlg.querySelector('#bgo'),shown=[]
-let count=()=>{go.textContent='Doplnit vybrané ('+blurbPick.size+')';go.disabled=!blurbPick.size}
+let count=()=>{go.textContent='Najít vybrané ('+blurbPick.size+')';go.disabled=!blurbPick.size}
 let draw=()=>{let w=norm(q.value).split(' ').filter(Boolean),l=blurbTodo.filter(b=>{let x=norm([b.t,b.a,b.s].join(' '));return w.every(y=>x.includes(y))});shown=l.slice(0,100)
-box.innerHTML=shown.map(b=>'<label style="display:block;padding:4px 0"><input type="checkbox" value="'+b.id+'"'+(blurbPick.has(b.id)?' checked':'')+'> '+esc(b.t)+' <small>'+esc(b.a)+(inReading(b)?' · Ke čtení':'')+(asked.has(b.id)?' · už hledáno':'')+'</small></label>').join('')+(l.length>100?'<p class="muted">Zobrazuji 100 z '+fmt(l.length)+', zbytek najdete hledáním.</p>':l.length?'':'<p class="muted">Nic takového tu bez anotace není.</p>');count()}
+box.innerHTML=shown.map(b=>'<label style="display:block;padding:4px 0"><input type="checkbox" value="'+b.id+'"'+(blurbPick.has(b.id)?' checked':'')+'> '+esc(b.t)+' <small>'+esc(b.a)+(inReading(b)?' · Ke čtení':'')+(asked.has(b.id)?' · už hledáno':'')+'</small></label>').join('')+(l.length>100?'<p class="muted">Zobrazuji 100 z '+fmt(l.length)+', zbytek najdete hledáním.</p>':l.length?'':'<p class="muted">Nic takového tu není.</p>');count()}
 box.onchange=e=>{let id=+e.target.value;e.target.checked?blurbPick.add(id):blurbPick.delete(id);count()}
 q.oninput=draw
 dlg.querySelectorAll('[data-set]').forEach(x=>x.onclick=()=>{let k=x.dataset.set;if(!k)blurbPick.clear();else for(let b of k==='r'?reading:k==='n'?fresh:shown)blurbPick.add(b.id);draw()})
 let start=async l=>{let k=dlg.querySelector('#gkey').k.value.trim();if(k!==booksKey){booksKey=k;await put('booksKey',k)}fillBlurbs(l)}
 go.onclick=()=>start(blurbTodo.filter(b=>blurbPick.has(b.id)))
-dlg.querySelector('#ball').onclick=()=>start(blurbTodo)
+let every=dlg.querySelector('#ball');if(every)every.onclick=()=>start(blurbTodo)
 draw()}
 function fillBlurbs(list){
 stopConversion=false
-return run('Hledám anotace…',async()=>{
+return run('Hledám v Google Books…',async()=>{
 let todo=[...list],total=todo.length,done=0,found=0,row=0,fatal=null
 let worker=async()=>{for(let b;!stopConversion&&!fatal&&(b=todo.shift());){
-try{b=get(b.id);if(b&&await enrich(b)){found++;b.mod=Date.now();delete b.search;await put(b.id,b);await mark(b)}if(b)asked.add(b.id);done++;row=0}catch(e){if(e instanceof Refused||++row>=5)fatal=e}
-if(!fatal){say('Hledám anotace… '+done+' / '+total,0);pdbSay('<p>Prošel jsem '+done+' z '+total+', nalezeno '+found+'.</p><button class="btn" type="button" onclick="stopConversion=true;this.disabled=true">Zastavit</button>')}}}
+try{b=get(b.id);let l=b?(await volumesFor(b)).map(offer):[];if(l.length&&changesIn(b,bestOffer(l)).length){found++;finds=finds.filter(f=>f.id!==b.id);finds.push(findFor(b,l))}if(b)asked.add(b.id);done++;row=0}catch(e){if(e instanceof Refused||++row>=5)fatal=e}
+if(!fatal){say('Hledám v Google Books… '+done+' / '+total,0);pdbSay('<p>Prošel jsem '+done+' z '+total+', něco nového má '+found+'.</p><button class="btn" type="button" onclick="stopConversion=true;this.disabled=true">Zastavit</button>')}}}
 await Promise.all([worker(),worker(),worker()])
-await put('asked',[...asked]);nav();render()
-pdbSay('<p><b>Doplněno: '+found+', nenalezeno: '+(done-found)+(total>done?', zbývá: '+(total-done):'')+'.</b></p>'+(fatal?'<p>'+esc(problem(fatal))+'</p>':''))
-return fatal?'Hledání skončilo předčasně.':'Doplněno: '+found+'.'})}
+await put('asked',[...asked]);await put('finds',finds)
+let note='Nalezeno: '+found+', bez výsledku: '+(done-found)+(total>done?', nezkontrolováno: '+(total-done):'')+'.'+(fatal?' '+problem(fatal):'')
+if(dlg.open&&dlg.querySelector('#blurb')){if(found)reviewUI(note);else pdbSay('<p><b>'+esc(note)+'</b></p>')}
+return found?'Nalezeno: '+found+'. Zatím nic není uložené.':'Nic nového jsem nenašel.'})}
+
+/* ---- what was found, shown before anything is saved ---- */
+let finds=[],want={d:true,c:true,t:false,a:false,p:false},single=null
+const WANT={d:'Anotace',c:'Obálka',t:'Název',a:'Autor',p:'Nakladatel a rok'},PAGE=20
+const imprint=x=>[x.pub,/^[12]\d{3}$/.test(x.year||'')&&x.year>'1400'?x.year:''].filter(Boolean).join(' · ')
+const now=(b,k)=>k==='p'?imprint(b):b[k]||''
+const changesIn=(b,x)=>Object.keys(WANT).filter(k=>{let v=now(x,k);return v&&v!==now(b,k)})
+const findFor=(b,l)=>({id:b.id,l:l.length>1?[bestOffer(l),...l].slice(0,11):l,i:0,sure:true})
+const picked=(b,k,sure)=>sure&&want[k]&&(k==='t'||k==='a'||!now(b,k))
+function findHtml(f){
+let b=get(f.id),x=f.l[f.i],ks=changesIn(b,x),tick=k=>'<label><input type="checkbox" data-k="'+k+'"'+(picked(b,k,f.sure)?' checked':'')+'> <b>'+WANT[k]+'</b></label>',had=k=>now(b,k)?' <small class="muted">teď: '+esc(now(b,k))+'</small>':' <small class="muted">teď chybí</small>'
+let pic=(u,t)=>'<figure style="margin:0"><img src="'+esc(u)+'" alt="" style="height:130px;border-radius:4px"><figcaption><small>'+t+'</small></figcaption></figure>'
+return '<h3 style="margin-bottom:4px">'+esc(b.t)+' <small>'+esc(b.a||'')+'</small></h3>'+(f.l.length>1?'<p><label>Vydání: <select data-ed style="max-width:100%">'+f.l.map((v,i)=>'<option value="'+i+'"'+(i===f.i?' selected':'')+'>'+(f.sure&&!i?'Nejlepší shoda: ':'')+esc([v.t,v.a,imprint(v),v.d?'':'bez anotace'].filter(Boolean).join(' · ').slice(0,110))+'</option>').join('')+'</select></label></p>':'')+
+(ks.length?ks.map(k=>'<div style="margin:9px 0">'+tick(k)+(k==='c'?'<div class="row" style="gap:14px;justify-content:flex-start">'+(b.c?pic(b.c,'teď'):'')+pic(x.c,'nalezená')+'</div>':k==='d'?(b.d?'<details><summary><small>Současná anotace</small></summary><small>'+esc(b.d)+'</small></details>':had(k))+'<textarea data-v="d" rows="5" style="width:100%">'+esc(x.d)+'</textarea>':k==='p'?' '+esc(imprint(x))+had(k):had(k)+'<input data-v="'+k+'" value="'+esc(x[k])+'" style="width:100%">')+'</div>').join(''):'<p class="muted">Tohle vydání nepřináší nic nového.</p>')}
+function reviewUI(note='',one=false){
+if(!one)single=null
+finds=finds.filter(f=>get(f.id)&&!get(f.id).gone)
+let list=single?[single]:finds.slice(0,PAGE),b=single&&get(single.id)
+if(!list.length)return blurbUI()
+modal('<div id="review"><h2>Zkontrolujte nalezené údaje</h2>'+(note?'<p>'+esc(note)+'</p>':'')+(single?'<form id="again" class="row"><input name="q" type="search" aria-label="Hledat v Google Books" value="'+esc(single.q)+'" style="flex:1;min-width:180px"><button class="btn">Hledat znovu</button></form>'+(single.sure?'':'<p>Přesnou shodu jsem nenašel. Vyberte správné vydání a zaškrtněte, co chcete převzít.</p>'):'<p>Čeká knih: <b>'+finds.length+'</b>'+(finds.length>PAGE?', zobrazuji prvních '+PAGE:'')+'.</p><p>Převzít u všech: '+Object.entries(WANT).map(([k,l])=>'<label style="margin-right:12px"><input type="checkbox" data-want="'+k+'"'+(want[k]?' checked':'')+'> '+l+'</label>').join('')+'</p>')+'<p class="muted">Uloží se jen zaškrtnuté údaje. Texty můžete před uložením upravit. '+(single?'':'Anotaci, obálku a nakladatele, které už kniha má, nahradím, jen když je u ní zaškrtnete. ')+'Soubory na MEGA se nepřejmenují ani nepřesunou.</p><div id="found">'+list.map(f=>'<section data-f="'+f.id+'" style="border-top:1px solid #cfd3ca;padding:8px 0">'+findHtml(f)+'</section>').join('')+'</div><div class="row"><button class="btn primary" id="rsave"></button>'+(single?'<button class="btn" id="rback">Zpět bez uložení</button>':'<button class="btn" id="rdrop">Zahodit zobrazené</button><button class="btn" id="rback">Později</button>')+'</div></div>')
+let root=dlg.querySelector('#review'),btn=root.querySelector('#rsave'),of=e=>list.find(f=>f.id===+e.closest('[data-f]').dataset.f)
+let count=()=>{let n=root.querySelectorAll('[data-k]:checked').length;btn.textContent=n?'Uložit zaškrtnuté ('+n+')':'Nic není zaškrtnuté';btn.disabled=!n}
+root.onchange=e=>{let x=e.target
+if(x.dataset.want){let k=x.dataset.want;want[k]=x.checked;put('want',want);for(let y of root.querySelectorAll('[data-k="'+k+'"]'))y.checked=picked(get(of(y).id),k,true)}
+if('ed' in x.dataset){let f=of(x),s=x.closest('[data-f]');f.i=+x.value;s.innerHTML=findHtml(f)}
+count()}
+root.oninput=e=>{let k=e.target.dataset.v;if(k){e.target.parentElement.querySelector('[data-k]').checked=true;count()}}
+let next=async()=>{if(single){let id=single.id;single=null;return detail(id)}finds=finds.filter(f=>!list.includes(f));await put('finds',finds);reviewUI()}
+btn.onclick=async()=>{
+btn.disabled=true;let n=0
+for(let s of root.querySelectorAll('[data-f]')){
+let f=of(s),b=get(f.id),x=f.l[f.i],on=[...s.querySelectorAll('[data-k]:checked')].map(y=>y.dataset.k);if(!b||!on.length)continue
+for(let k of on){let v=s.querySelector('[data-v="'+k+'"]')?.value.trim()
+if(k==='p'){if(x.pub)b.pub=x.pub;if(x.year)b.year=x.year}else if(k==='c')b.c=x.c;else if(v)b[k]=v}
+b.mod=Date.now();delete b.search;await put(b.id,b);await mark(b);n++}
+nav();render();await next();say('Uloženo v prohlížeči: '+plural(n,'kniha','knihy','knih')+'.')}
+root.querySelector('#rback').onclick=()=>single?next():dlg.close()
+let drop=root.querySelector('#rdrop');if(drop)drop.onclick=next
+let again=root.querySelector('#again');if(again)again.onsubmit=e=>{e.preventDefault();lookup(b.id,again.q.value.trim())}
+count()}
+lookup=async function(id,q){
+let b=get(id),own=!q;q||=b.t+' '+(b.a||'');say('Hledám v Google Books…',0)
+let here=()=>dlg.open&&(dlg.querySelector('#review')||dlg.querySelector('.detail'))
+try{
+let best=own?await volumesFor(b):[],l=(best.length?best:await askGoogle(q)).filter(v=>v.title).map(offer);say('');if(!here())return
+if(!l.length)return say('Google Books nic nenašel. Zkuste upravit hledaný text.')
+single={...findFor(b,l),q};if(!best.length){single.l=l;single.sure=false}
+reviewUI('',true)}catch(e){console.error(e);say(e instanceof Refused&&!booksKey?'Google Books teď neodpovídá. Pomůže vlastní klíč: MEGA → Doplnit anotace a údaje.':problem(e),9000)}}
 async function addFiles(list){
 list=[...list].filter(f=>allowed.test(f.name)||(alert('Formát není podporovaný: '+f.name),false));if(!list.length)return
 if(!cloud||!library)return cloudUI('Knihy se ukládají na MEGA, nejdřív se přihlaste.')
@@ -888,7 +948,7 @@ let guess=placeFor(b).path,topic=guess.startsWith(LIB_NONFICTION),option=(p,t)=>
 return '<p><b>Uložit navíc i do:</b></p><p><label><input type="checkbox" name="topic" '+(topic?'checked':'')+'> Naučné</label> <select name="where" aria-label="Složka v Naučné" onchange="this.form.topic.checked=true">'+option(LIB_NONFICTION,'bez podsložky')+topics().map(p=>option(p,p.slice(LIB_NONFICTION.length+1))).join('')+'</select></p><p><label><input type="checkbox" name="classic" '+(guess.startsWith(LIB_CLASSICS)?'checked':'')+'> Česká klasika</label></p>'}
 function store({b,file,path,series,read}){return run('Nahrávám '+b.t+'…',async()=>{
 let hint='';try{await enrich(b)}catch(e){console.error(e)}
-if(!b.d)hint=' Anotaci jsem nenašel, zkuste MEGA → Doplnit anotace.'
+if(!b.d)hint=' Anotaci jsem nenašel, zkuste MEGA → Doplnit anotace a údaje.'
 delete b.fromFile
 let ext=file.name.match(/\.[^.]+$/)[0].toLowerCase(),name=clean((b.s&&b.n?String(b.n).padStart(2,'0')+' ':'')+b.t+(b.a?' - '+b.a:''))+ext
 let dir=await folder(path);name=freeName(dir,name)
@@ -1184,7 +1244,7 @@ function cloudButton(){banner();sync.innerHTML=icon('sync')+'<span class="wide">
 async function cloudUI(why){
 let missing=cloud&&library?(await read('missing')||[]).map(get).filter(b=>b&&!nodesOf.has(b.id)&&!b.gone).length:0,found=books.filter(b=>b.found).length
 side.classList.remove('show')
-if(cloud&&library)return modal('<div id="cloud"><h2>MEGA</h2><p>Připojeno: '+esc(cloud.name||cloud.options.email||'')+(cloud.options.email&&cloud.options.email!==cloud.name?'<br>Účet: '+esc(cloud.options.email):'')+'<br>Knihovna: '+esc(trail(library)||'kořen MEGA')+'<br>Složek '+STATE_DIR+' v knihovně: '+kids(library).filter(x=>x.directory&&norm(x.name||'')===norm(STATE_DIR)).length+' · verze Folia '+VERSION+'<br>Souborů s knihami: '+fmt(files().length)+'</p><div class="row"><button class="btn primary" onclick="syncNow()">Synchronizovat s MEGA</button>'+(found>AUTO_LIMIT?'<button class="btn" onclick="syncNow(true)">Načíst údaje nových knih ('+fmt(found)+')</button>':'')+(missing?'<button class="btn" onclick="hideMissing()">Odebrat z katalogu chybějící knihy ('+fmt(missing)+')</button>':'')+'<button class="btn" onclick="convertUI()">Převést PDB na EPUB</button><button class="btn" onclick="coversUI()">Obálky do EPUB</button><button class="btn" onclick="shareUI()">Sdílet katalog</button><button class="btn" onclick="findSeriesUI()">Najít série</button><button class="btn" onclick="seriesUI()">Doplnit složky sérií</button><button class="btn" onclick="blurbUI()">Doplnit anotace</button><button class="btn" onclick="reportUI()">Diagnostika</button><button class="btn" onclick="signOut()">Odhlásit</button></div>'+(lastChanges?'<h3>Poslední změny na MEGA</h3><p style="white-space:pre-line">'+esc(lastChanges)+'</p>':'')+'<p class="muted">Knihy, které přidáte, přesunete nebo smažete přímo v MEGA, se do katalogu promítnou samy do několika minut nebo hned tlačítkem. Vaše změny ve Foliu se na MEGA zapíšou, až zvolíte Synchronizovat. Katalog, obálky, stavy a úpravy se ukládají na MEGA do složky „'+STATE_DIR+'“. Vyřazené knihy končí v koši MEGA, odkud je můžete obnovit.</p>'+(stateDirs().length>1?'<p><button class="btn" onclick="run(\'Slučuji složky…\',async()=>{await resync();await joinStateDirs();await pushState();cloudUI();return \'Složky jsou sloučené.\'})">Sloučit složky '+STATE_DIR+' ('+stateDirs().length+')</button></p>':'')+'</div>')
+if(cloud&&library)return modal('<div id="cloud"><h2>MEGA</h2><p>Připojeno: '+esc(cloud.name||cloud.options.email||'')+(cloud.options.email&&cloud.options.email!==cloud.name?'<br>Účet: '+esc(cloud.options.email):'')+'<br>Knihovna: '+esc(trail(library)||'kořen MEGA')+'<br>Složek '+STATE_DIR+' v knihovně: '+kids(library).filter(x=>x.directory&&norm(x.name||'')===norm(STATE_DIR)).length+' · verze Folia '+VERSION+'<br>Souborů s knihami: '+fmt(files().length)+'</p><div class="row"><button class="btn primary" onclick="syncNow()">Synchronizovat s MEGA</button>'+(found>AUTO_LIMIT?'<button class="btn" onclick="syncNow(true)">Načíst údaje nových knih ('+fmt(found)+')</button>':'')+(missing?'<button class="btn" onclick="hideMissing()">Odebrat z katalogu chybějící knihy ('+fmt(missing)+')</button>':'')+'<button class="btn" onclick="convertUI()">Převést PDB na EPUB</button><button class="btn" onclick="coversUI()">Obálky do EPUB</button><button class="btn" onclick="shareUI()">Sdílet katalog</button><button class="btn" onclick="findSeriesUI()">Najít série</button><button class="btn" onclick="seriesUI()">Doplnit složky sérií</button><button class="btn" onclick="blurbUI()">Doplnit anotace a údaje</button><button class="btn" onclick="reportUI()">Diagnostika</button><button class="btn" onclick="signOut()">Odhlásit</button></div>'+(lastChanges?'<h3>Poslední změny na MEGA</h3><p style="white-space:pre-line">'+esc(lastChanges)+'</p>':'')+'<p class="muted">Knihy, které přidáte, přesunete nebo smažete přímo v MEGA, se do katalogu promítnou samy do několika minut nebo hned tlačítkem. Vaše změny ve Foliu se na MEGA zapíšou, až zvolíte Synchronizovat. Katalog, obálky, stavy a úpravy se ukládají na MEGA do složky „'+STATE_DIR+'“. Vyřazené knihy končí v koši MEGA, odkud je můžete obnovit.</p>'+(stateDirs().length>1?'<p><button class="btn" onclick="run(\'Slučuji složky…\',async()=>{await resync();await joinStateDirs();await pushState();cloudUI();return \'Složky jsou sloučené.\'})">Sloučit složky '+STATE_DIR+' ('+stateDirs().length+')</button></p>':'')+'</div>')
 modal('<div id="cloud"><h2>Přihlásit k MEGA</h2>'+(typeof why==='string'?'<p>'+esc(why)+'</p>':'')+'<form id="login"><label class="field">E-mail<input name="email" type="email" autocomplete="username" required></label><label class="field">Heslo<input name="password" type="password" autocomplete="current-password" required></label><label class="field">Kód dvoufázového ověření (jen pokud ho používáte)<input name="code" inputmode="numeric" autocomplete="one-time-code"></label><p><label><input type="checkbox" name="stay"> Zůstat přihlášen(a) v tomto prohlížeči</label></p><p class="muted">Heslo se posílá jen MEGA a nikam se neukládá. Když zůstanete přihlášen(a), uloží se do prohlížeče klíč k celému účtu, proto to zapínejte jen na svém zařízení.</p><button class="btn primary">Přihlásit</button><p id="loginout" role="status"></p></form></div>')
 let f=dlg.querySelector('#login');f.onsubmit=e=>{e.preventDefault();let b=f.querySelector('button'),out=f.querySelector('#loginout');b.disabled=true;b.textContent='Přihlašuji…';out.textContent=working?'Čekám, až doběhne předchozí krok…':'Ověřuji účet u MEGA. Může to trvat i půl minuty.'
 run('Přihlašuji…',()=>{out.textContent='Ověřuji účet u MEGA. Může to trvat i půl minuty.';return signIn(f)}).then(()=>{b.disabled=false;b.textContent='Přihlásit'})}}
@@ -1360,5 +1420,5 @@ else if(!kept.katalog)grid.innerHTML='<p><b>Katalog se nepodařilo načíst.</b>
 else say('Novější verzi katalogu se nepodařilo načíst, ukazuji tu z minula.',8000)}}
 
 folioReady.catch(()=>{grid.innerHTML='<p><b>Tady stránka nefunguje.</b> Okno nedovoluje ukládat data ani se připojit k MEGA, nejspíš jde jen o náhled. Otevřete stažený soubor v Chromu.</p>';sync.disabled=add.disabled=true})
-folioReady.then(async()=>{if(guest)return openGuest();let w=await read('waiting');if(w){unsent=new Map(w.unsent);pending=new Map(w.pending)}booksKey=await read('booksKey')||'';inFile=new Map(await read('inFile')||[]);asked=new Set(await read('asked')||[]);let kept=embedded.length?null:await read('katalog');if(kept){useCatalog(kept.books);nav()}cloudButton();render();let s=await read('megaSession');if(s)run('Připojuji MEGA…',()=>connect(MegaJS.Storage.fromJSON({...JSON.parse(s),options:{...JSON.parse(s).options,...MEGA_OPTIONS}})))})
+folioReady.then(async()=>{if(guest)return openGuest();let w=await read('waiting');if(w){unsent=new Map(w.unsent);pending=new Map(w.pending)}booksKey=await read('booksKey')||'';inFile=new Map(await read('inFile')||[]);asked=new Set(await read('asked')||[]);finds=await read('finds')||[];want={...want,...await read('want')};let kept=embedded.length?null:await read('katalog');if(kept){useCatalog(kept.books);nav()}cloudButton();render();let s=await read('megaSession');if(s)run('Připojuji MEGA…',()=>connect(MegaJS.Storage.fromJSON({...JSON.parse(s),options:{...JSON.parse(s).options,...MEGA_OPTIONS}})))})
 </script></html>
