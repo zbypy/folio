@@ -35,6 +35,9 @@ dialog h2{padding-right:46px}
 .info .link{padding:10px 8px 10px 0}
 .grid.grid.shelves{grid-template-columns:repeat(2,1fr);gap:12px}.shelf.shelf{padding:11px}.fan .type.type{font-size:9px}
 main #unsent{flex-wrap:nowrap;padding:8px 12px;font-size:14px;line-height:1.35}main #unsent span{font-size:0}main #unsent span b{font-size:14px}main #unsent .btn{flex:none;padding:6px 12px;min-height:44px;max-width:46%}}
+
+.rate{padding:10px 8px;font-size:14px}
+@media(max-width:600px){.rate{padding:8px 0;display:block}}
 </style>
 <aside id="side"></aside><main><header><button class="mobile" onclick="side.classList.toggle('show')" aria-label="Menu">☰</button><label class="search"><span id="lens"></span><input type="search" id="q" placeholder="Hledat knihu, autora nebo sérii…" oninput="refresh()"></label><button class="btn" id="sync"></button><button class="btn primary" onclick="edit()" id="add"></button></header>
 <section class="hero" id="hero"><svg class="land" viewBox="0 0 700 260" preserveAspectRatio="none"><defs><linearGradient id="sun" x2="0" y2="1"><stop stop-color="#f8d699"/><stop offset="1" stop-color="#d79259"/></linearGradient></defs><circle cx="465" cy="127" r="95" fill="url(#sun)"/><g stroke="#efd6a5" fill="none" opacity=".35"><circle cx="465" cy="127" r="106"/><circle cx="465" cy="127" r="117"/><path d="M239 66h130m-81 8h90m189 13h103m-130 6h84"/></g><path fill="#74957b" d="M30 260L245 138 297 151 410 96 560 163 700 91V260"/><path fill="#4a7662" d="M0 260L150 188 230 169 309 182 442 137 579 174 700 124V260"/><path fill="#28584b" d="M0 260Q220 136 456 205L700 156V260"/><path fill="#123d36" d="M0 260Q370 247 515 226T700 175V260"/><g id="trees"></g></svg><div class="label">Právě čtu</div><h1>Já, legenda</h1>Richard Matheson　<span style="color:#f2d198">★ 80 %</span><br><button class="btn" onclick="detail(13)">Detail knihy　→</button><img id="featured" alt="Já, legenda"></section>
@@ -87,7 +90,7 @@ let f=document.querySelector('#form');let imported={};if(!b.t)f.querySelector('#
 let x={id:Date.now(),cats:['Přidané'],paths:[],...b,...imported,...data}
 if(pic)x.c=await new Promise(ok=>{let r=new FileReader;r.onload=()=>ok(r.result);r.readAsDataURL(pic)})
 if(file){let path='Nové knihy/'+file.name.normalize();if(books.some(b=>b.paths.includes(path)))return alert('Tento soubor již v katalogu je.');x.paths=[path];await put('file'+x.id,file)}
-if(b.t&&(b.t!==x.t||b.a!==x.a)){delete x.pct;delete x.slug}
+
 if(!b.t)books.push(x);else books[books.indexOf(b)]=x;await save(x);if(!b.t)go('Přidané');detail(x.id)}
 }
 let found=[]
@@ -296,7 +299,7 @@ let body=join(dir),tail=new DataView(new ArrayBuffer(22));tail.setUint32(0,0x060
 return join([...parts,body,new Uint8Array(tail.buffer)])}
 return {convert,addCover,Unsupported}})()
 /* Folio ↔ MEGA. Runs after Folio's own script and shares its globals (books, save, detail, …). */
-const VERSION='3.0'
+const VERSION='3.1'
 const LIB_READ='1 - Ke čtení',LIB_FICTION='4 - Archiv beletrie',LIB_SERIES='5 - Série',LIB_NONFICTION='2 - Naučné',LIB_CLASSICS='3 - Česká klasika',STATE_DIR='Folio',STATE_FILE='zmeny.json',CATALOG_FILE='katalog.json.gz'
 const MEGA_OPTIONS=window.FOLIO_TEST||{}
 const base=new Map(books.map(b=>[b.id,b.c]))
@@ -1191,15 +1194,21 @@ const dkSlug=u=>u.trim().match(/^(?:https?:\/\/)?(?:www\.|m\.)?databazeknih\.cz\
 function linkField(id){
 let b=get(id),f=dlg.querySelector('#form'),l=document.createElement('label'),save=f.onsubmit;l.className='field'
 l.innerHTML='Odkaz na Databázi knih<input name="link" inputmode="url" placeholder="https://www.databazeknih.cz/prehled-knihy/…" value="'+(b.slug?esc(dkUrl(b)):'')+'">'
-f.d.closest('label').before(l)
+let r=document.createElement('label');r.className='field'
+r.innerHTML='Hodnocení na Databázi knih v %<input name="pct" inputmode="numeric" placeholder="např. 83" value="'+esc(b.pct||'')+'">'
+f.d.closest('label').before(l,r)
 f.onsubmit=e=>{
+let rate=f.pct.value.replace(/[\s%]/g,'')
+if(rate&&!(/^\d{1,3}$/.test(rate)&&+rate>0&&+rate<=100)){e.preventDefault();f.pct.focus();return alert('Hodnocení zadejte jako celé číslo od 1 do 100.')}
 let input=f.link,u=input.value.trim(),slug=u?dkSlug(u):''
 if(u&&!slug){e.preventDefault();input.focus();return alert('Tohle není odkaz na knihu na Databázi knih. Zkopírujte adresu stránky s knihou.')}
 let keep=(k,v)=>{let h=document.createElement('input');h.type='hidden';h.name=k;h.value=v;f.append(h)}
-if(slug!==(b.slug||'')){keep('slug',slug);keep('pct','')}
+if(slug!==(b.slug||''))keep('slug',slug)
+f.pct.value=b.slug&&slug!==b.slug&&rate===String(b.pct||'')?'':rate
 input.removeAttribute('name')
 return save(e)}}
 
+function ratePct(id){edit(id);let i=dlg.querySelector('#form').pct;i.focus();i.select()}
 /* ---- series ---- */
 const folioEdit=edit
 edit=function(id){
@@ -1321,7 +1330,9 @@ function plannedNote(b){
 let p=planned(b);if(!p||!(p.add.length||p.drop.length||p.cover))return waitingFor(b)?'<br><small>Změny čekají na synchronizaci s MEGA.</small>':''
 return '<span id="planned" style="display:block;margin-top:10px;background:var(--warn);border:1px solid var(--warnline);border-radius:9px;padding:9px 13px"><b>Čeká na synchronizaci s MEGA</b>'+p.add.map(d=>'<br>+ uloží se do: '+esc(d)).join('')+p.drop.map(d=>'<br>− odebere se z: '+esc(d)).join('')+(p.cover?'<br>+ do EPUB se vloží obálka, pokud v něm chybí':'')+'</span>'}
 detail=function(id){folioDetail(id);let b=get(id),hint=b.gone?null:suggestSeries(b),box=document.createElement('p');box.innerHTML=(isNew(b)?'<span class="tag" style="background:var(--key);color:#fff">Nová</span> Přidáno '+new Date(addedAt(b)).toLocaleDateString('cs')+'<br>':'')+(inReading(b)?'<b>V Ke čtení</b><br><button class="btn primary" onclick="leave('+id+',true)">Přečteno</button> <button class="btn" onclick="leave('+id+')">Vyřadit z Ke čtení</button>':(b.gone?'<b>Soubor už na MEGA není.</b><br>':'')+(b.readAt?'Přečteno '+new Date(b.readAt).toLocaleDateString('cs')+'<br>':'')+'<button class="btn" onclick="toRead('+id+')">Chci číst</button>')+(onlyReading(b)?' <button class="btn" onclick="shelve('+id+')">Zařadit do knihovny</button>':'')+(hint?'<br>Možná patří do série <b>'+esc(seriesNote(hint))+'</b> <button class="btn" id="hint">Zařadit</button>':'')+(pdbOnly(b)?' <button class="btn" onclick="sampleEpub('+id+')">Ukázka EPUB</button>':'')+(b.c?'':' <button class="btn" onclick="findCover('+id+')">Načíst obálku</button>')+'<small id="incover" style="display:block;margin-top:8px"></small>'+plannedNote(b);dlg.querySelector('.detail h2').before(box)
-if(b.slug&&!b.pct)dlg.querySelector('.detail a[href*="databazeknih.cz"]').textContent='Otevřít na Databázi knih ↗'
+let dk=dlg.querySelector('.detail a[href*="databazeknih.cz"]')
+if(b.slug&&!b.pct)dk.textContent='Otevřít na Databázi knih ↗'
+dk.insertAdjacentHTML('afterend',' <button class="link rate" onclick="ratePct('+id+')">'+(b.pct?'Upravit %':'Doplnit %')+'</button>')
 if(hint)box.querySelector('#hint').onclick=()=>takeSeries(id,hint.s,hint.n)
 let l=nodesOf.get(id)||[],out=[...dlg.querySelectorAll('small')].at(-1)
 if(l.length)out.innerHTML=l.map(n=>esc(trailIn(n))+'<br>'+megaLink(n,'Otevřít v MEGA')).join('<br><br>')
@@ -1379,7 +1390,7 @@ b.onclick=()=>{let k=Object.keys(THEMES);try{localStorage.folioTheme=k[(k.indexO
 function tidyDetail(){
 let d=dlg.querySelector('.detail');if(!d||innerWidth>600)return
 let [left,right]=d.children,head=document.createElement('div'),text=document.createElement('div'),h=right.querySelector('h2')
-let l=[h];for(let x=h.nextElementSibling;x&&l.length<4;x=x.nextElementSibling){l.push(x);if(x.tagName==='A')break}
+let l=[h];for(let x=h.nextElementSibling;x&&l.length<6;x=x.nextElementSibling){l.push(x);if(x.classList.contains('rate')||x.tagName==='A'&&!x.nextElementSibling?.classList.contains('rate'))break}
 head.className='dhead';text.append(...l);head.append(left.querySelector('.cover'),text);d.prepend(head)
 if(left.children.length)left.className='dctl';else left.remove()}
 /* ---- a read-only copy of the catalogue for other people ---- */
