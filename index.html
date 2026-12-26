@@ -283,9 +283,38 @@ if(img)items.push([img,Uint8Array.from(atob(pic[2]),c=>c.charCodeAt(0))])
 return zip(items)}
 /* Returns {ext, bytes}; a Mobipocket book in a .pdb file only needs its proper extension. */
 async function convert(u8,b){let r=await text(u8);return r.mobi?{ext:'.mobi',bytes:u8}:{ext:'.epub',bytes:await epub(r.text,b)}}
-return {convert,Unsupported}})()
+/* Adds a cover picture to an EPUB. All other files are copied as they are, still packed. */
+async function addCover(u8,jpg){
+let v=new DataView(u8.buffer,u8.byteOffset,u8.byteLength),end=u8.length-22,bad=()=>{throw new Unsupported('tenhle EPUB neumím bezpečně upravit')}
+while(end>=0&&v.getUint32(end,true)!==0x06054b50)end--
+if(end<0)bad()
+let count=v.getUint16(end+10,true),start=v.getUint32(end+16,true),list=[],p=start
+if(count===0xffff||start>=end)bad()
+for(let i=0;i<count;i++){
+if(p+46>end||v.getUint32(p,true)!==0x02014b50)bad()
+let fn=v.getUint16(p+28,true),len=46+fn+v.getUint16(p+30,true)+v.getUint16(p+32,true),off=v.getUint32(p+42,true)
+if(p+len>end||off+30>start||v.getUint32(off,true)!==0x04034b50)bad()
+list.push({head:u8.slice(p,p+len),name:new TextDecoder().decode(u8.subarray(p+46,p+46+fn)),off,flags:v.getUint16(p+8,true),mode:v.getUint16(p+10,true),size:v.getUint32(p+20,true),fn});p+=len}
+let data=async e=>{let at=e.off+30+v.getUint16(e.off+26,true)+v.getUint16(e.off+28,true),raw=u8.subarray(at,at+e.size);if(e.flags&1||(e.mode&&e.mode!==8))bad();return e.mode?pipe(raw,new DecompressionStream('deflate-raw')):raw}
+let find=n=>list.find(e=>e.name===n),box=find('META-INF/container.xml');if(!box||find('META-INF/signatures.xml'))bad()
+let path=/<(?:[\w-]+:)?rootfile\b[^>]*?\bfull-path\s*=\s*["']([^"']+)["']/.exec(new TextDecoder().decode(await data(box)))?.[1],opf=path&&find(path);if(!opf)bad()
+/* One character per byte, so the text survives whatever its encoding is. */
+let bytes=await data(opf),s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192))
+let m=/<\/((?:[\w-]+:)?)metadata\s*>/.exec(s),n=/<\/((?:[\w-]+:)?)manifest\s*>/.exec(s),pic='folio-obalka.jpg',at=path.slice(0,path.lastIndexOf('/')+1)+pic
+if(!m||!n||m.index>n.index||find(at))bad()
+let v3=/<(?:[\w-]+:)?package\b[^>]*\bversion\s*=\s*["']3/.test(s)
+s=s.slice(0,m.index).replace(/<(?:[\w-]+:)?meta\b[^>]*\bname\s*=\s*["']cover["'][^>]*?(?:\/>|>\s*<\/(?:[\w-]+:)?meta\s*>)/g,'')+'<'+m[1]+'meta name="cover" content="folio-obalka"/>'+s.slice(m.index,n.index).replace(/\s+properties\s*=\s*["']cover-image["']/g,'')+'<'+n[1]+'item id="folio-obalka" href="'+pic+'" media-type="image/jpeg"'+(v3?' properties="cover-image"':'')+'/>'+s.slice(n.index)
+let made=await zip([[path,Uint8Array.from(s,c=>c.charCodeAt(0))],[at,jpg]]),w=new DataView(made.buffer),newEnd=made.length-22,newStart=w.getUint32(newEnd+16,true)
+let order=[...list].sort((a,b)=>a.off-b.off),parts=[],place=new Map,to=0
+order.forEach((e,i)=>{if(e===opf)return;let piece=u8.subarray(e.off,i+1<order.length?order[i+1].off:start);place.set(e,to);parts.push(piece);to+=piece.length})
+parts.push(made.subarray(0,newStart))
+let dir=list.filter(e=>e!==opf).map(e=>{new DataView(e.head.buffer).setUint32(42,place.get(e),true);return e.head})
+for(let q=newStart;q<newEnd;){let len=46+w.getUint16(q+28,true),h=made.slice(q,q+len),z=new DataView(h.buffer);z.setUint32(42,z.getUint32(42,true)+to,true);dir.push(h);q+=len}
+let body=join(dir),tail=new DataView(new ArrayBuffer(22));tail.setUint32(0,0x06054b50,true);tail.setUint16(8,dir.length,true);tail.setUint16(10,dir.length,true);tail.setUint32(12,body.length,true);tail.setUint32(16,to+newStart,true)
+return join([...parts,body,new Uint8Array(tail.buffer)])}
+return {convert,addCover,Unsupported}})()
 /* Folio ↔ MEGA. Runs after Folio's own script and shares its globals (books, save, detail, …). */
-const VERSION='2.4'
+const VERSION='2.5'
 const LIB_READ='1 - Ke čtení',LIB_FICTION='4 - Archiv beletrie',LIB_SERIES='5 - Série',LIB_NONFICTION='2 - Naučné',LIB_CLASSICS='3 - Česká klasika',STATE_DIR='Folio',STATE_FILE='zmeny.json',CATALOG_FILE='katalog.json.gz'
 const MEGA_OPTIONS=window.FOLIO_TEST||{}
 const base=new Map(books.map(b=>[b.id,b.c]))
@@ -315,7 +344,7 @@ function mark(b){unsent.set(b.id,b.mod);return keepWaiting()}
 function plan(b,what){
 let had=pending.get(b.id),next={...had,...what};if(had&&'series' in had&&'series' in what)next.series=had.series
 if(next.reading===readingOnMega(b)){delete next.reading;delete next.place}
-if('reading' in next||'series' in next||'file' in next)pending.set(b.id,next);else pending.delete(b.id)
+if('reading' in next||'series' in next||'file' in next||next.cover)pending.set(b.id,next);else pending.delete(b.id)
 return keepWaiting()}
 const waitingCount=()=>new Set([...unsent.keys(),...pending.keys()]).size
 const bar=document.createElement('div');bar.id='unsent';bar.hidden=true;bar.setAttribute('role','status');document.querySelector('main').prepend(bar)
@@ -526,6 +555,7 @@ if(p.file)await fileAway(b,p.file)
 b=get(id)
 if(p.reading===true)await bringIn(b);else if(p.reading===false)await takeOut(b,p.place)
 if('series' in p){index();await fileSeries(get(id),p.series)}
+if(p.cover||p.reading===true){index();try{await embedCover(get(id))}catch(e){if(!(e instanceof PdbBook.Unsupported))throw e;if(p.cover)trouble.push(b.t+': obálku do souboru nevložím, '+problem(e))}}
 index();if(pending.get(id)===p)pending.delete(id);await keepWaiting()
 }catch(e){console.error(e);index();trouble.push(b.t+': '+problem(e));if(/EOVERQUOTA|EGOINGOVERQUOTA|ESID/.test(e?.message||e))break}}
 return trouble}
@@ -787,15 +817,29 @@ if(d)b.d=d.description.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim().slice(
 if(pic)b.c=pic.replace(/^http:/,'https:')
 return !!(d||pic)}
 let blurbTodo=[],asked=new Set
+let blurbPick=new Set
 function blurbUI(){
 if(!needCloud())return
-blurbTodo=books.filter(b=>!b.d&&b.a&&nodesOf.has(b.id)).sort((x,y)=>(asked.has(x.id)-asked.has(y.id))||(inReading(y)-inReading(x))||(!!cameLater(y)-!!cameLater(x))||(pdbOnly(x)-pdbOnly(y)))
-modal('<div id="blurb"><h2>Doplnit anotace</h2><p>Knih bez anotace: <b>'+fmt(blurbTodo.length)+'</b>. Anotace a chybějící obálky hledám v Google Books podle názvu a autora. Začínám knihami v Ke čtení a nově přidanými.</p><form id="gkey"><label class="field">Vlastní klíč Google Books<input name="k" type="password" autocomplete="off" value="'+esc(booksKey)+'"></label><p class="muted">Je zdarma. Bez něj Google většinou odpoví, že je vyčerpaný denní limit. Klíč zůstává jen v tomto prohlížeči.</p><div class="row"><button class="btn primary">'+(blurbTodo.length?'Uložit klíč a doplnit':'Uložit klíč')+'</button></div></form><div id="pdbout"></div></div>')
-dlg.querySelector('#gkey').onsubmit=async e=>{e.preventDefault();booksKey=e.target.k.value.trim();await put('booksKey',booksKey);if(blurbTodo.length)fillBlurbs();else say('Klíč je uložený.')}}
-function fillBlurbs(){
+blurbTodo=books.filter(b=>!b.d&&b.a&&nodesOf.has(b.id)).sort((x,y)=>(inReading(y)-inReading(x))||(!!cameLater(y)-!!cameLater(x))||(asked.has(x.id)-asked.has(y.id))||(pdbOnly(x)-pdbOnly(y))||cmp(x.t,y.t));blurbPick=new Set
+let reading=blurbTodo.filter(inReading),fresh=blurbTodo.filter(b=>!inReading(b)&&isNew(b))
+modal('<div id="blurb"><h2>Doplnit anotace</h2><p>Knih bez anotace: <b>'+fmt(blurbTodo.length)+'</b>. Anotace a chybějící obálky hledám v Google Books podle názvu a autora.</p><form id="gkey"><label class="field">Vlastní klíč Google Books<input name="k" type="password" autocomplete="off" value="'+esc(booksKey)+'"></label><p class="muted">Je zdarma. Bez něj Google většinou odpoví, že je vyčerpaný denní limit. Klíč zůstává jen v tomto prohlížeči. <button class="btn">Uložit klíč</button></p></form>'+(blurbTodo.length?'<h3>Vyberte knihy</h3><label class="field">Hledat název, autora nebo sérii<input id="bq" type="search" autocomplete="off"></label><div class="row">'+(reading.length?'<button class="btn" data-set="r">Označit Ke čtení ('+reading.length+')</button>':'')+(fresh.length?'<button class="btn" data-set="n">Označit nově přidané ('+fresh.length+')</button>':'')+'<button class="btn" data-set="s">Označit zobrazené</button><button class="btn" data-set="">Zrušit výběr</button></div><div id="blist" style="max-height:260px;overflow:auto;border:1px solid #cfd3ca;border-radius:9px;padding:6px 12px;margin:10px 0"></div><div class="row"><button class="btn primary" id="bgo"></button><button class="btn" id="ball">Doplnit všechny ('+fmt(blurbTodo.length)+')</button></div>':'')+'<div id="pdbout"></div></div>')
+dlg.querySelector('#gkey').onsubmit=async e=>{e.preventDefault();booksKey=e.target.k.value.trim();await put('booksKey',booksKey);say(booksKey?'Klíč je uložený.':'Klíč je odebraný.')}
+if(!blurbTodo.length)return
+let box=dlg.querySelector('#blist'),q=dlg.querySelector('#bq'),go=dlg.querySelector('#bgo'),shown=[]
+let count=()=>{go.textContent='Doplnit vybrané ('+blurbPick.size+')';go.disabled=!blurbPick.size}
+let draw=()=>{let w=norm(q.value).split(' ').filter(Boolean),l=blurbTodo.filter(b=>{let x=norm([b.t,b.a,b.s].join(' '));return w.every(y=>x.includes(y))});shown=l.slice(0,100)
+box.innerHTML=shown.map(b=>'<label style="display:block;padding:4px 0"><input type="checkbox" value="'+b.id+'"'+(blurbPick.has(b.id)?' checked':'')+'> '+esc(b.t)+' <small>'+esc(b.a)+(inReading(b)?' · Ke čtení':'')+(asked.has(b.id)?' · už hledáno':'')+'</small></label>').join('')+(l.length>100?'<p class="muted">Zobrazuji 100 z '+fmt(l.length)+', zbytek najdete hledáním.</p>':l.length?'':'<p class="muted">Nic takového tu bez anotace není.</p>');count()}
+box.onchange=e=>{let id=+e.target.value;e.target.checked?blurbPick.add(id):blurbPick.delete(id);count()}
+q.oninput=draw
+dlg.querySelectorAll('[data-set]').forEach(x=>x.onclick=()=>{let k=x.dataset.set;if(!k)blurbPick.clear();else for(let b of k==='r'?reading:k==='n'?fresh:shown)blurbPick.add(b.id);draw()})
+let start=async l=>{let k=dlg.querySelector('#gkey').k.value.trim();if(k!==booksKey){booksKey=k;await put('booksKey',k)}fillBlurbs(l)}
+go.onclick=()=>start(blurbTodo.filter(b=>blurbPick.has(b.id)))
+dlg.querySelector('#ball').onclick=()=>start(blurbTodo)
+draw()}
+function fillBlurbs(list){
 stopConversion=false
 return run('Hledám anotace…',async()=>{
-let todo=[...blurbTodo],total=todo.length,done=0,found=0,row=0,fatal=null
+let todo=[...list],total=todo.length,done=0,found=0,row=0,fatal=null
 let worker=async()=>{for(let b;!stopConversion&&!fatal&&(b=todo.shift());){
 try{b=get(b.id);if(b&&await enrich(b)){found++;b.mod=Date.now();delete b.search;await put(b.id,b);await mark(b)}if(b)asked.add(b.id);done++;row=0}catch(e){if(e instanceof Refused||++row>=5)fatal=e}
 if(!fatal){say('Hledám anotace… '+done+' / '+total,0);pdbSay('<p>Prošel jsem '+done+' z '+total+', nalezeno '+found+'.</p><button class="btn" type="button" onclick="stopConversion=true;this.disabled=true">Zastavit</button>')}}}
@@ -928,6 +972,87 @@ if(fatal)throw fatal
 return 'Převedeno: '+done+'.'})}
 
 /* ---- covers ---- */
+const isEpub=n=>/\.epub$/i.test(n.name),epubsOf=b=>(nodesOf.get(b.id)||[]).filter(isEpub)
+/* File -> whether the EPUB itself contains a cover; a file on MEGA never changes, so one look is enough. */
+let inFile=new Map
+const keepInFile=()=>put('inFile',[...inFile])
+const ownCover=b=>/^data:image\//.test(b.c||'')
+const lacksCover=b=>ownCover(b)&&epubsOf(b).some(n=>inFile.get(n.nodeId)!==true)
+/* Reads only the list of files and the book's description, not the whole book. */
+async function coverInside(size,read){
+let from=Math.max(0,size-70000),tail=await read(from,size),v=new DataView(tail.buffer,tail.byteOffset,tail.byteLength),j=tail.length-22
+while(j>=0&&v.getUint32(j,true)!==0x06054b50)j--
+if(j<0)throw new PdbBook.Unsupported('soubor není platný EPUB')
+let len=v.getUint32(j+12,true),at=v.getUint32(j+16,true),dir=at>=from?tail.subarray(at-from,at-from+len):await read(at,at+len),d=new DataView(dir.buffer,dir.byteOffset,dir.byteLength),m=new Map
+for(let i=0;i+46<=dir.length&&d.getUint32(i,true)===0x02014b50;){let fn=d.getUint16(i+28,true);m.set(new TextDecoder().decode(dir.subarray(i+46,i+46+fn)),{off:d.getUint32(i+42,true),size:d.getUint32(i+20,true),mode:d.getUint16(i+10,true)});i+=46+fn+d.getUint16(i+30,true)+d.getUint16(i+32,true)}
+let names=[...m.keys()];if(names.some(n=>/(cover|obal)[^\/]*\.(jpe?g|png)$/i.test(n)))return true
+let op=names.find(n=>/\.opf$/i.test(n));if(!op)throw new PdbBook.Unsupported('soubor není platný EPUB')
+let e=m.get(op),end=Math.min(size,e.off+30+1200+e.size),raw=await read(e.off,end),h=new DataView(raw.buffer,raw.byteOffset,raw.byteLength),start=30+h.getUint16(26,true)+h.getUint16(28,true),body=raw.subarray(start,start+e.size)
+if(e.mode)body=new Uint8Array(await new Response(new Blob([body]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer())
+let xml=new DOMParser().parseFromString(new TextDecoder().decode(body),'application/xml'),id=[...xml.getElementsByTagNameNS('*','meta')].find(x=>x.getAttribute('name')==='cover')?.getAttribute('content')
+return [...xml.getElementsByTagNameNS('*','item')].some(x=>{
+if(!(' '+x.getAttribute('properties')+' ').includes(' cover-image ')&&!(id&&x.getAttribute('id')===id))return false
+try{return /\.(jpe?g|png)$/i.test(x.getAttribute('href'))&&m.has(decodeURIComponent(new URL(x.getAttribute('href'),'https://local.invalid/'+op).pathname.slice(1)))}catch{return false}})}
+const hasCover=u8=>coverInside(u8.length,async(a,b)=>u8.subarray(a,b))
+async function lookInside(n){
+if(!inFile.has(n.nodeId))inFile.set(n.nodeId,await coverInside(n.size,async(a,b)=>new Uint8Array(await n.downloadBuffer({start:a,end:b-1,forceHttps:!window.FOLIO_TEST}))))
+return inFile.get(n.nodeId)}
+/* Says in the detail whether the cover is also in the file, because the reader shows only that one. */
+async function coverNote(id){
+let b=get(id),box=dlg.querySelector('#incover'),l=epubsOf(b);if(!box||!ownCover(b))return
+if(!l.length){box.textContent=(nodesOf.get(id)||[]).length?'Obálka je v katalogu. Do souboru ji umím vložit jen u formátu EPUB.':'';return}
+if(pending.get(id)?.cover)return
+let known=l.every(n=>inFile.has(n.nodeId))
+try{
+if(!known){box.textContent='Zjišťuji, jestli je obálka i v souboru knihy…';for(let n of l)await lookInside(n);await keepInFile()}
+if(!box.isConnected)return
+if(l.every(n=>inFile.get(n.nodeId)))box.textContent='Obálka je v katalogu i v souboru knihy.'
+else{box.innerHTML='<b>Obálka je jen v katalogu, v souboru knihy chybí.</b> Čtečka ji neukáže. <button class="btn">Vložit do souboru</button>';box.querySelector('button').onclick=async()=>{await plan(get(id),{cover:true});detail(id)}}
+}catch(e){console.error(e);if(box.isConnected)box.textContent='Nepodařilo se zjistit, jestli je obálka i v souboru: '+problem(e)}}
+/* Every copy gets the same new file; the old ones go to the MEGA trash only after that. An EPUB with a cover is left alone. */
+async function embedCover(b){
+if(!lacksCover(b))return 0
+let made=new Map,n=0,jpg=null
+for(let node of epubsOf(b)){
+if(inFile.get(node.nodeId))continue
+let key=node.size+'|'+(node.attributes?.c||''),m=made.get(key)
+if(!m){
+let u8=await download(node);m={has:await hasCover(u8)};made.set(key,m)
+if(!m.has){
+jpg??=new Uint8Array(await unpackUrl(/^data:image\/jpeg/.test(b.c)&&b.c.length<120000?b.c:await smallCover(unpackUrl(b.c))).arrayBuffer())
+m.bytes=await PdbBook.addCover(u8,jpg)
+if(!await hasCover(m.bytes))throw new PdbBook.Unsupported('tenhle EPUB neumím bezpečně upravit')}}
+if(!m.has){
+if(cameLater(b)&&!b.added){b.added=addedAt(b);b.mod=Date.now();await put(b.id,b);await mark(b)}
+let name=nfc(node.name),dir=node.parent,fresh=kids(dir).find(x=>!x.directory&&x.nodeId!==node.nodeId&&nfc(x.name)===name&&x.size===m.bytes.length)
+fresh??=m.node&&nfc(m.node.name)===name?await copy(m.node,dir):await upload(dir,name,m.bytes)
+m.node??=fresh;inFile.set(fresh.nodeId,true);inFile.delete(node.nodeId);await move(node,cloud.trash);n++}
+else inFile.set(node.nodeId,true)
+await keepInFile()}
+index();return n}
+let bare=[],stopCovers=false
+function coversUI(){
+if(!needCloud())return
+let l=books.filter(b=>inReading(b)&&lacksCover(b))
+modal('<div id="covers"><h2>Obálky do souborů EPUB</h2><p>Čtečka ukáže jen obálku, která je přímo v souboru knihy. Tady ji do EPUB vložím z katalogu, pokud v něm chybí.</p><p>Knih v Ke čtení, které je potřeba zkontrolovat: <b>'+fmt(l.length)+'</b>.</p><p class="muted">Text knihy se nemění. Původní soubor přesunu do koše na MEGA. Čtečka si pak knihu při synchronizaci stáhne znovu; u rozečtených knih může zapomenout stránku, proto to nejdřív zkuste na jedné.</p><div class="row"><button class="btn primary" onclick="checkCovers()">Zjistit, kde obálka chybí</button><button class="btn" onclick="cloudUI()">Zpět</button></div><div id="covout"></div></div>')}
+const covSay=h=>{let e=dlg.open&&dlg.querySelector('#covout');if(e)e.innerHTML=h}
+function bareList(note=''){covSay(note+(bare.length?'<p><b>V souboru chybí obálka: '+bare.length+'</b></p>'+bare.map(b=>'<p>'+esc(b.t)+' <button class="btn" onclick="fillCovers('+b.id+')">Vložit</button></p>').join('')+(bare.length>1?'<div class="row"><button class="btn primary" onclick="fillCovers()">Vložit do všech</button></div>':''):'<p>Ve všech zkontrolovaných EPUB obálka je.</p>'))}
+function checkCovers(){
+return run('Kontroluji obálky…',async()=>{
+let todo=books.filter(b=>inReading(b)&&lacksCover(b)),total=todo.length,done=0,bad=[];bare=[]
+let worker=async()=>{for(let b;b=todo.shift();){
+try{let miss=false;for(let n of epubsOf(b))if(!await lookInside(n))miss=true
+if(miss)bare.push(b)}catch(e){console.error(e);bad.push(b.t+': '+problem(e))}
+say('Kontroluji obálky… '+(++done)+' / '+total,0)}}
+await Promise.all([worker(),worker(),worker()]);await keepInFile();bare.sort((x,y)=>cmp(x.t,y.t))
+bareList(bad.length?'<p>Nepodařilo se zkontrolovat: '+bad.map(esc).join('<br>')+'</p>':'');return 'Obálka chybí v souborech: '+bare.length+'.'})}
+function fillCovers(id){
+return run('Vkládám obálky…',async()=>{
+let l=id?bare.filter(b=>b.id===id):[...bare],n=0,bad=[]
+for(let b of l){say('Vkládám obálky… '+(n+bad.length+1)+' / '+l.length,0)
+try{await embedCover(get(b.id));n++;bare=bare.filter(x=>x.id!==b.id)}catch(e){console.error(e);bad.push(b.t+': '+problem(e));if(/EOVERQUOTA|EGOINGOVERQUOTA|ESID/.test(e?.message||e))break}}
+await resync();nav();render()
+bareList((n?'<p><b>Obálka vložena: '+n+'.</b> Na čtečce spusťte synchronizaci.</p>':'')+(bad.length?'<p>Nepovedlo se:<br>'+bad.map(esc).join('<br>')+'</p>':''));return 'Obálka vložena: '+n+'.'})}
 /* Covers live in the catalogue that every start downloads, so they are kept to roughly 20 kB. */
 async function smallCover(blob){
 let img=await createImageBitmap(blob),k=Math.min(1,240/img.width,360/img.height),cv=document.createElement('canvas');cv.width=Math.max(1,Math.round(img.width*k));cv.height=Math.max(1,Math.round(img.height*k))
@@ -963,7 +1088,7 @@ modal('<div id="cover"><h2>Vložit obálku</h2><p>'+esc(b.t)+(looked?'. V soubor
 dlg.querySelector('#picfile').onchange=e=>takePicture(e.target.files[0])}
 async function takePicture(file){
 let out=dlg.querySelector('#picout');if(!file)return
-try{await setCover(coverFor,await smallCover(file))}catch(e){console.error(e);out.textContent='Tenhle obrázek neumím otevřít. Zkuste jiný.'}}
+try{let id=coverFor;await setCover(id,await smallCover(file));if(epubsOf(get(id)).length){await plan(get(id),{cover:true});detail(id)}}catch(e){console.error(e);out.textContent='Tenhle obrázek neumím otevřít. Zkuste jiný.'}}
 addEventListener('paste',e=>{
 if(!dlg.open||!dlg.querySelector('#cover'))return
 let item=[...e.clipboardData.items].find(x=>x.type.startsWith('image/'));e.preventDefault()
@@ -987,11 +1112,12 @@ return save(e)}}
 const folioEdit=edit
 edit=function(id){
 folioEdit(id);if(get(id)){let save=dlg.querySelector('#form .btn.primary'),back=document.createElement('button'),row=document.createElement('div');row.className='row';back.type='button';back.className='btn';back.id='unedit';back.textContent='Zpět bez uložení';back.onclick=()=>detail(id);save.before(row);row.append(save,back);linkField(id)};let b=get(id);if(!b?.t)return
-let f=dlg.querySelector('#form'),before=b.s||'',save=f.onsubmit,p=document.createElement('p');p.className='muted'
+let f=dlg.querySelector('#form'),before=b.s||'',cover=b.c,save=f.onsubmit,p=document.createElement('p');p.className='muted'
 suggestInto(f.s,()=>f.a.value)
 if(b.paths.length&&!b.gone){p.textContent='Když vyplníte sérii, uloží se kniha i do složky '+LIB_SERIES+'. Když ji vymažete, ze složky se odebere.';f.querySelector('.row').before(p)}
 f.onsubmit=async e=>{
 await save(e);let x=get(id);if(x===b||!x.paths.length||x.gone)return
+if(x.c!==cover&&/^data:image\//.test(x.c||'')&&epubsOf(x).length){await plan(x,{cover:true});reopen(id)}
 let filed=norm(x.s||'')&&x.paths.some(p=>p.startsWith(LIB_SERIES+'/'))
 if(norm(x.s||'')===norm(before)&&(filed||!norm(x.s||'')))return
 await plan(x,{series:before});reopen(id)}}
@@ -1056,7 +1182,7 @@ function cloudButton(){banner();sync.innerHTML=icon('sync')+'<span class="wide">
 async function cloudUI(why){
 let missing=cloud&&library?(await read('missing')||[]).map(get).filter(b=>b&&!nodesOf.has(b.id)&&!b.gone).length:0,found=books.filter(b=>b.found).length
 side.classList.remove('show')
-if(cloud&&library)return modal('<div id="cloud"><h2>MEGA</h2><p>Připojeno: '+esc(cloud.name||cloud.options.email||'')+(cloud.options.email&&cloud.options.email!==cloud.name?'<br>Účet: '+esc(cloud.options.email):'')+'<br>Knihovna: '+esc(trail(library)||'kořen MEGA')+'<br>Složek '+STATE_DIR+' v knihovně: '+kids(library).filter(x=>x.directory&&norm(x.name||'')===norm(STATE_DIR)).length+' · verze Folia '+VERSION+'<br>Souborů s knihami: '+fmt(files().length)+'</p><div class="row"><button class="btn primary" onclick="syncNow()">Synchronizovat s MEGA</button>'+(found>AUTO_LIMIT?'<button class="btn" onclick="syncNow(true)">Načíst údaje nových knih ('+fmt(found)+')</button>':'')+(missing?'<button class="btn" onclick="hideMissing()">Odebrat z katalogu chybějící knihy ('+fmt(missing)+')</button>':'')+'<button class="btn" onclick="convertUI()">Převést PDB na EPUB</button><button class="btn" onclick="findSeriesUI()">Najít série</button><button class="btn" onclick="seriesUI()">Doplnit složky sérií</button><button class="btn" onclick="blurbUI()">Doplnit anotace</button><button class="btn" onclick="reportUI()">Diagnostika</button><button class="btn" onclick="signOut()">Odhlásit</button></div>'+(lastChanges?'<h3>Poslední změny na MEGA</h3><p style="white-space:pre-line">'+esc(lastChanges)+'</p>':'')+'<p class="muted">Knihy, které přidáte, přesunete nebo smažete přímo v MEGA, se do katalogu promítnou samy do několika minut nebo hned tlačítkem. Vaše změny ve Foliu se na MEGA zapíšou, až zvolíte Synchronizovat. Katalog, obálky, stavy a úpravy se ukládají na MEGA do složky „'+STATE_DIR+'“. Vyřazené knihy končí v koši MEGA, odkud je můžete obnovit.</p>'+(stateDirs().length>1?'<p><button class="btn" onclick="run(\'Slučuji složky…\',async()=>{await resync();await joinStateDirs();await pushState();cloudUI();return \'Složky jsou sloučené.\'})">Sloučit složky '+STATE_DIR+' ('+stateDirs().length+')</button></p>':'')+'</div>')
+if(cloud&&library)return modal('<div id="cloud"><h2>MEGA</h2><p>Připojeno: '+esc(cloud.name||cloud.options.email||'')+(cloud.options.email&&cloud.options.email!==cloud.name?'<br>Účet: '+esc(cloud.options.email):'')+'<br>Knihovna: '+esc(trail(library)||'kořen MEGA')+'<br>Složek '+STATE_DIR+' v knihovně: '+kids(library).filter(x=>x.directory&&norm(x.name||'')===norm(STATE_DIR)).length+' · verze Folia '+VERSION+'<br>Souborů s knihami: '+fmt(files().length)+'</p><div class="row"><button class="btn primary" onclick="syncNow()">Synchronizovat s MEGA</button>'+(found>AUTO_LIMIT?'<button class="btn" onclick="syncNow(true)">Načíst údaje nových knih ('+fmt(found)+')</button>':'')+(missing?'<button class="btn" onclick="hideMissing()">Odebrat z katalogu chybějící knihy ('+fmt(missing)+')</button>':'')+'<button class="btn" onclick="convertUI()">Převést PDB na EPUB</button><button class="btn" onclick="coversUI()">Obálky do EPUB</button><button class="btn" onclick="findSeriesUI()">Najít série</button><button class="btn" onclick="seriesUI()">Doplnit složky sérií</button><button class="btn" onclick="blurbUI()">Doplnit anotace</button><button class="btn" onclick="reportUI()">Diagnostika</button><button class="btn" onclick="signOut()">Odhlásit</button></div>'+(lastChanges?'<h3>Poslední změny na MEGA</h3><p style="white-space:pre-line">'+esc(lastChanges)+'</p>':'')+'<p class="muted">Knihy, které přidáte, přesunete nebo smažete přímo v MEGA, se do katalogu promítnou samy do několika minut nebo hned tlačítkem. Vaše změny ve Foliu se na MEGA zapíšou, až zvolíte Synchronizovat. Katalog, obálky, stavy a úpravy se ukládají na MEGA do složky „'+STATE_DIR+'“. Vyřazené knihy končí v koši MEGA, odkud je můžete obnovit.</p>'+(stateDirs().length>1?'<p><button class="btn" onclick="run(\'Slučuji složky…\',async()=>{await resync();await joinStateDirs();await pushState();cloudUI();return \'Složky jsou sloučené.\'})">Sloučit složky '+STATE_DIR+' ('+stateDirs().length+')</button></p>':'')+'</div>')
 modal('<div id="cloud"><h2>Přihlásit k MEGA</h2>'+(typeof why==='string'?'<p>'+esc(why)+'</p>':'')+'<form id="login"><label class="field">E-mail<input name="email" type="email" autocomplete="username" required></label><label class="field">Heslo<input name="password" type="password" autocomplete="current-password" required></label><label class="field">Kód dvoufázového ověření (jen pokud ho používáte)<input name="code" inputmode="numeric" autocomplete="one-time-code"></label><p><label><input type="checkbox" name="stay"> Zůstat přihlášen(a) v tomto prohlížeči</label></p><p class="muted">Heslo se posílá jen MEGA a nikam se neukládá. Když zůstanete přihlášen(a), uloží se do prohlížeče klíč k celému účtu, proto to zapínejte jen na svém zařízení.</p><button class="btn primary">Přihlásit</button><p id="loginout" role="status"></p></form></div>')
 let f=dlg.querySelector('#login');f.onsubmit=e=>{e.preventDefault();let b=f.querySelector('button'),out=f.querySelector('#loginout');b.disabled=true;b.textContent='Přihlašuji…';out.textContent=working?'Čekám, až doběhne předchozí krok…':'Ověřuji účet u MEGA. Může to trvat i půl minuty.'
 run('Přihlašuji…',()=>{out.textContent='Ověřuji účet u MEGA. Může to trvat i půl minuty.';return signIn(f)}).then(()=>{b.disabled=false;b.textContent='Přihlásit'})}}
@@ -1097,15 +1223,16 @@ let p=pending.get(b.id);if(!p)return null
 let dirs=uniq(b.paths.map(x=>x.split('/').slice(0,-1).join('/'))),add=[],drop=[],put=x=>{if(x)add.push(x.path,...x.also||[],...x.series&&norm(b.s||'')?[seriesTarget(b)]:[])}
 put(p.file);if(p.reading===true)add.push(LIB_READ);if(p.reading===false){drop.push(...dirs.filter(d=>(d+'/').startsWith(LIB_READ+'/')));put(p.place)}
 if('series' in p){if(norm(b.s||''))add.push(seriesTarget(b));if(norm(p.series)!==norm(b.s||''))drop.push(...dirs.filter(d=>d.startsWith(LIB_SERIES+'/')&&!add.includes(d)))}
-return {add:uniq(add).filter(d=>!dirs.includes(d)),drop:uniq(drop)}}
+return {cover:p.cover,add:uniq(add).filter(d=>!dirs.includes(d)),drop:uniq(drop)}}
 function plannedNote(b){
-let p=planned(b);if(!p||!(p.add.length||p.drop.length))return waitingFor(b)?'<br><small>Změny čekají na synchronizaci s MEGA.</small>':''
-return '<span id="planned" style="display:block;margin-top:10px;background:#f6e7c4;border:1px solid #dcc58d;border-radius:9px;padding:9px 13px"><b>Čeká na synchronizaci s MEGA</b>'+p.add.map(d=>'<br>+ uloží se do: '+esc(d)).join('')+p.drop.map(d=>'<br>− odebere se z: '+esc(d)).join('')+'</span>'}
-detail=function(id){folioDetail(id);let b=get(id),hint=b.gone?null:suggestSeries(b),box=document.createElement('p');box.innerHTML=(isNew(b)?'<span class="tag" style="background:#225544;color:#fff">Nová</span> Přidáno '+new Date(addedAt(b)).toLocaleDateString('cs')+'<br>':'')+(inReading(b)?'<b>V Ke čtení</b><br><button class="btn primary" onclick="leave('+id+',true)">Přečteno</button> <button class="btn" onclick="leave('+id+')">Vyřadit z Ke čtení</button>':(b.gone?'<b>Soubor už na MEGA není.</b><br>':'')+(b.readAt?'Přečteno '+new Date(b.readAt).toLocaleDateString('cs')+'<br>':'')+'<button class="btn" onclick="toRead('+id+')">Chci číst</button>')+(onlyReading(b)?' <button class="btn" onclick="shelve('+id+')">Zařadit do knihovny</button>':'')+(hint?'<br>Možná patří do série <b>'+esc(seriesNote(hint))+'</b> <button class="btn" id="hint">Zařadit</button>':'')+(pdbOnly(b)?' <button class="btn" onclick="sampleEpub('+id+')">Ukázka EPUB</button>':'')+(b.c?'':' <button class="btn" onclick="findCover('+id+')">Načíst obálku</button>')+plannedNote(b);dlg.querySelector('.detail h2').before(box)
+let p=planned(b);if(!p||!(p.add.length||p.drop.length||p.cover))return waitingFor(b)?'<br><small>Změny čekají na synchronizaci s MEGA.</small>':''
+return '<span id="planned" style="display:block;margin-top:10px;background:#f6e7c4;border:1px solid #dcc58d;border-radius:9px;padding:9px 13px"><b>Čeká na synchronizaci s MEGA</b>'+p.add.map(d=>'<br>+ uloží se do: '+esc(d)).join('')+p.drop.map(d=>'<br>− odebere se z: '+esc(d)).join('')+(p.cover?'<br>+ do EPUB se vloží obálka, pokud v něm chybí':'')+'</span>'}
+detail=function(id){folioDetail(id);let b=get(id),hint=b.gone?null:suggestSeries(b),box=document.createElement('p');box.innerHTML=(isNew(b)?'<span class="tag" style="background:#225544;color:#fff">Nová</span> Přidáno '+new Date(addedAt(b)).toLocaleDateString('cs')+'<br>':'')+(inReading(b)?'<b>V Ke čtení</b><br><button class="btn primary" onclick="leave('+id+',true)">Přečteno</button> <button class="btn" onclick="leave('+id+')">Vyřadit z Ke čtení</button>':(b.gone?'<b>Soubor už na MEGA není.</b><br>':'')+(b.readAt?'Přečteno '+new Date(b.readAt).toLocaleDateString('cs')+'<br>':'')+'<button class="btn" onclick="toRead('+id+')">Chci číst</button>')+(onlyReading(b)?' <button class="btn" onclick="shelve('+id+')">Zařadit do knihovny</button>':'')+(hint?'<br>Možná patří do série <b>'+esc(seriesNote(hint))+'</b> <button class="btn" id="hint">Zařadit</button>':'')+(pdbOnly(b)?' <button class="btn" onclick="sampleEpub('+id+')">Ukázka EPUB</button>':'')+(b.c?'':' <button class="btn" onclick="findCover('+id+')">Načíst obálku</button>')+'<small id="incover" style="display:block;margin-top:8px"></small>'+plannedNote(b);dlg.querySelector('.detail h2').before(box)
 if(b.slug&&!b.pct)dlg.querySelector('.detail a[href*="databazeknih.cz"]').textContent='Otevřít na Databázi knih ↗'
 if(hint)box.querySelector('#hint').onclick=()=>takeSeries(id,hint.s,hint.n)
 let l=nodesOf.get(id)||[],out=[...dlg.querySelectorAll('small')].at(-1)
 if(l.length)out.innerHTML=l.map(n=>esc(trailIn(n))+'<br>'+megaLink(n,'Otevřít v MEGA')).join('<br><br>')
+coverNote(id)
 let next=planned(b)?.add||[];if(next.length)out.innerHTML+=next.map(d=>'<br><br>'+esc(d)+' <b>(po synchronizaci)</b>').join('')}
 /* MEGA's site opens the parent folder when the address names a file. */
 const megaLink=(n,text)=>'<a target="_blank" rel="noopener noreferrer" href="https://mega.nz/fm/'+esc(n.nodeId)+'">'+text+' ↗</a>'
@@ -1140,5 +1267,5 @@ crumb.hidden=!home&&!alone.length;crumb.innerHTML=alone.length?plural(alone.leng
 
 sync.onclick=()=>cloudUI();sync.title='MEGA';add.onclick=addUI
 folioReady.catch(()=>{grid.innerHTML='<p><b>Tady stránka nefunguje.</b> Okno nedovoluje ukládat data ani se připojit k MEGA, nejspíš jde jen o náhled. Otevřete stažený soubor v Chromu.</p>';sync.disabled=add.disabled=true})
-folioReady.then(async()=>{let w=await read('waiting');if(w){unsent=new Map(w.unsent);pending=new Map(w.pending)}booksKey=await read('booksKey')||'';asked=new Set(await read('asked')||[]);let kept=embedded.length?null:await read('katalog');if(kept){useCatalog(kept.books);nav()}cloudButton();render();let s=await read('megaSession');if(s)run('Připojuji MEGA…',()=>connect(MegaJS.Storage.fromJSON({...JSON.parse(s),options:{...JSON.parse(s).options,...MEGA_OPTIONS}})))})
+folioReady.then(async()=>{let w=await read('waiting');if(w){unsent=new Map(w.unsent);pending=new Map(w.pending)}booksKey=await read('booksKey')||'';inFile=new Map(await read('inFile')||[]);asked=new Set(await read('asked')||[]);let kept=embedded.length?null:await read('katalog');if(kept){useCatalog(kept.books);nav()}cloudButton();render();let s=await read('megaSession');if(s)run('Připojuji MEGA…',()=>connect(MegaJS.Storage.fromJSON({...JSON.parse(s),options:{...JSON.parse(s).options,...MEGA_OPTIONS}})))})
 </script></html>
