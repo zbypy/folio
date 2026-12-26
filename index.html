@@ -38,6 +38,8 @@ main #unsent{flex-wrap:nowrap;padding:8px 12px;font-size:14px;line-height:1.35}m
 
 .rate{padding:10px 8px;font-size:14px}
 @media(max-width:600px){.rate{padding:8px 0;display:block}}
+#swap{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+@media(max-width:600px){#swap{order:3;flex:1 1 100%;margin:0}#swap .btn{flex:1}}
 </style>
 <aside id="side"></aside><main><header><button class="mobile" onclick="side.classList.toggle('show')" aria-label="Menu">☰</button><label class="search"><span id="lens"></span><input type="search" id="q" placeholder="Hledat knihu, autora nebo sérii…" oninput="refresh()"></label><button class="btn" id="sync"></button><button class="btn primary" onclick="edit()" id="add"></button></header>
 <section class="hero" id="hero"><svg class="land" viewBox="0 0 700 260" preserveAspectRatio="none"><defs><linearGradient id="sun" x2="0" y2="1"><stop stop-color="#f8d699"/><stop offset="1" stop-color="#d79259"/></linearGradient></defs><circle cx="465" cy="127" r="95" fill="url(#sun)"/><g stroke="#efd6a5" fill="none" opacity=".35"><circle cx="465" cy="127" r="106"/><circle cx="465" cy="127" r="117"/><path d="M239 66h130m-81 8h90m189 13h103m-130 6h84"/></g><path fill="#74957b" d="M30 260L245 138 297 151 410 96 560 163 700 91V260"/><path fill="#4a7662" d="M0 260L150 188 230 169 309 182 442 137 579 174 700 124V260"/><path fill="#28584b" d="M0 260Q220 136 456 205L700 156V260"/><path fill="#123d36" d="M0 260Q370 247 515 226T700 175V260"/><g id="trees"></g></svg><div class="label">Právě čtu</div><h1>Já, legenda</h1>Richard Matheson　<span style="color:#f2d198">★ 80 %</span><br><button class="btn" onclick="detail(13)">Detail knihy　→</button><img id="featured" alt="Já, legenda"></section>
@@ -299,7 +301,7 @@ let body=join(dir),tail=new DataView(new ArrayBuffer(22));tail.setUint32(0,0x060
 return join([...parts,body,new Uint8Array(tail.buffer)])}
 return {convert,addCover,Unsupported}})()
 /* Folio ↔ MEGA. Runs after Folio's own script and shares its globals (books, save, detail, …). */
-const VERSION='3.1'
+const VERSION='3.2'
 const LIB_READ='1 - Ke čtení',LIB_FICTION='4 - Archiv beletrie',LIB_SERIES='5 - Série',LIB_NONFICTION='2 - Naučné',LIB_CLASSICS='3 - Česká klasika',STATE_DIR='Folio',STATE_FILE='zmeny.json',CATALOG_FILE='katalog.json.gz'
 const MEGA_OPTIONS=window.FOLIO_TEST||{}
 const base=new Map(books.map(b=>[b.id,b.c]))
@@ -1179,15 +1181,41 @@ coverUI(id,true);return 'V souboru obálka není.'})}
 let coverFor=0
 function coverUI(id,looked){
 let b=get(id);coverFor=id
-modal('<div id="cover"><h2>Vložit obálku</h2><p>'+esc(b.t)+(looked?'. V souboru knihy obálka není.':'')+'</p><ol><li><a target="_blank" rel="noreferrer" href="'+esc(dkUrl(b))+'">Otevřete knihu na Databázi knih ↗</a></li><li>Na obálku klikněte pravým tlačítkem a zvolte <b>Kopírovat obrázek</b>.</li><li>Vraťte se sem a stiskněte <b>Cmd + V</b> (na Windows Ctrl + V).</li></ol><p class="muted">Obrázek zmenším, aby zabral jen asi 15 až 35 kB.</p><label class="field">Nebo vyberte obrázek z počítače<input type="file" id="picfile" accept="image/*"></label><p id="picout" role="status"></p><button class="btn" onclick="detail('+id+')">Zpět</button></div>')
+modal('<div id="cover"><h2>Vložit obálku</h2><p>'+esc(b.t)+(looked?'. V souboru knihy obálka není.':'')+'</p><ol><li><a target="_blank" rel="noreferrer" href="'+esc(dkUrl(b))+'">Otevřete knihu na Databázi knih ↗</a></li><li>Na obálku klikněte pravým tlačítkem (na mobilu na ní podržte prst) a zvolte <b>Kopírovat obrázek</b>.</li><li>Vraťte se sem a stiskněte <b>Cmd + V</b> (na Windows Ctrl + V), nebo:<br><button class="btn" style="margin-top:8px" onclick="pasteHere()">Vložit ze schránky</button></li></ol><p class="muted">Obrázek zmenším, aby zabral jen asi 15 až 35 kB.</p><label class="field">Nebo vyberte obrázek z počítače<input type="file" id="picfile" accept="image/*"></label><p id="picout" role="status"></p><button class="btn" onclick="detail('+id+')">Zpět</button></div>')
 dlg.querySelector('#picfile').onchange=e=>takePicture(e.target.files[0])}
 async function takePicture(file){
-let out=dlg.querySelector('#picout');if(!file)return
-try{let id=coverFor;await setCover(id,await smallCover(file));if(epubsOf(get(id)).length){await plan(get(id),{cover:true});detail(id)}}catch(e){console.error(e);out.textContent='Tenhle obrázek neumím otevřít. Zkuste jiný.'}}
+if(!file)return
+let id=coverFor,old=get(id).c
+try{
+await setCover(id,await smallCover(file));if(old)oldCovers.set(id,old)
+if(epubsOf(get(id)).length)await plan(get(id),{cover:true})
+detail(id)}catch(e){console.error(e);picNote('Tenhle obrázek neumím otevřít. Zkuste jiný.')}}
+const oldCovers=new Map
+const picNote=t=>{let out=dlg.querySelector('#picout');if(out)out.textContent=t;else say(t)}
+/* Where the browser refuses to hand over the clipboard, the window with instructions takes over. */
+async function clipPicture(){
+try{for(let item of await navigator.clipboard.read()){let type=item.types.find(t=>t.startsWith('image/'));if(type)return await item.getType(type)}}catch(e){console.warn(e)}}
+async function pasteHere(){let pic=await clipPicture();if(!dlg.querySelector('#cover'))return;pic?takePicture(pic):picNote('Obrázek ve schránce není, nebo ho prohlížeč nedovolil přečíst. Zkuste Cmd + V / Ctrl + V.')}
+async function pasteCover(id){
+let pic=await clipPicture()
+if(!dlg.open||!dlg.querySelector('#swap'))return
+if(!pic)return coverUI(id)
+coverFor=id;return takePicture(pic)}
+async function oldCover(id){let pic=oldCovers.get(id);oldCovers.delete(id);await setCover(id,pic);say('Vrácena původní obálka.')}
+function coverButton(id){
+let b=get(id),pic=dlg.querySelector('.detail .cover'),box=document.createElement('div');box.id='swap';box.dataset.id=id
+box.innerHTML='<button class="btn" title="Zkopírujte obrázek a klikněte sem, nebo stiskněte Cmd + V / Ctrl + V" onclick="pasteCover('+id+')">'+(b.c?'Vyměnit obálku':'Vložit obálku')+'</button>'+(oldCovers.has(id)?'<button class="btn" onclick="oldCover('+id+')">Vrátit původní</button>':'')
+pic.after(box);pic.onclick=()=>coverUI(id);pic.setAttribute('aria-label','Změnit obálku')}
 addEventListener('paste',e=>{
-if(!dlg.open||!dlg.querySelector('#cover'))return
-let item=[...e.clipboardData.items].find(x=>x.type.startsWith('image/'));e.preventDefault()
-if(item)takePicture(item.getAsFile());else dlg.querySelector('#picout').textContent='Ve schránce není obrázek. Použijte „Kopírovat obrázek“, ne adresu.'})
+if(!dlg.open)return
+let own=dlg.querySelector('#cover'),swap=dlg.querySelector('#swap'),field=dlg.querySelector('#form #pic');if(!own&&!swap&&!field)return
+let file=[...e.clipboardData.items].find(x=>x.type.startsWith('image/'))?.getAsFile()
+if(!file){if(own){e.preventDefault();picNote('Ve schránce není obrázek. Použijte „Kopírovat obrázek“, ne adresu.')}return}
+if(field&&e.target.matches?.('input,textarea')&&e.clipboardData.getData('text/plain'))return
+e.preventDefault()
+if(field){let d=new DataTransfer;d.items.add(file);field.files=d.files;return say('Obrázek je vložený, uloží se s knihou.')}
+if(swap)coverFor=+swap.dataset.id
+takePicture(file)})
 /* ---- link to Databáze knih ---- */
 const dkUrl=b=>'https://www.databazeknih.cz/'+(b.slug?'prehled-knihy/'+b.slug:'search?q='+encodeURIComponent(b.t))
 const dkSlug=u=>u.trim().match(/^(?:https?:\/\/)?(?:www\.|m\.)?databazeknih\.cz\/(?:prehled-knihy|obalka-knihy|knihy|dalsi-vydani|diskuze-knihy|zajimavosti-knihy)\/(?:[^\/?#]+\/)*?([a-z0-9-]+-\d+)(?:[\/?#]|$)/i)?.[1]
@@ -1336,7 +1364,7 @@ dk.insertAdjacentHTML('afterend',' <button class="link rate" onclick="ratePct('+
 if(hint)box.querySelector('#hint').onclick=()=>takeSeries(id,hint.s,hint.n)
 let l=nodesOf.get(id)||[],out=[...dlg.querySelectorAll('small')].at(-1)
 if(l.length)out.innerHTML=l.map(n=>esc(trailIn(n))+'<br>'+megaLink(n,'Otevřít v MEGA')).join('<br><br>')
-coverNote(id)
+coverNote(id);coverButton(id)
 let next=planned(b)?.add||[];if(next.length)out.innerHTML+=next.map(d=>'<br><br>'+esc(d)+' <b>(po synchronizaci)</b>').join('')
 tidyDetail()}
 /* MEGA's site opens the parent folder when the address names a file. */
