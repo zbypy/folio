@@ -4,7 +4,7 @@
 @media(max-width:950px){aside{display:none;box-shadow:0 0 0 100vw #1236}aside.show{display:flex}main{margin:0}.mobile{display:block}.grid:not(.list){grid-template-columns:repeat(auto-fill,minmax(128px,1fr));gap:22px 16px}.hero img{right:10%}}
 @media(max-width:600px){header{gap:7px;padding:16px 0}.wide{display:none}.btn{padding:9px}.hero{padding:22px 16px}.hero img{width:27%;height:auto;right:7%;top:17%}.hero .label{font-size:9px}.hero h1{font-size:32px}.hero .btn{margin-top:16px}.hero{font-size:13px}h2{font-size:26px;width:100%}.tools{gap:6px;margin:16px 0}.tools select{max-width:40%}dialog{padding:20px}.detail{display:block}.detail .cover{width:130px}.search{padding:10px}.search input{font-size:13px}.grid:not(.list){grid-template-columns:repeat(2,1fr)}}
 </style>
-<aside id="side"></aside><main><header><button class="mobile" onclick="side.classList.toggle('show')" aria-label="Menu">☰</button><label class="search"><span id="lens"></span><input type="search" id="q" placeholder="Hledat knihu, autora nebo sérii…" oninput="refresh()"></label><button class="btn" onclick="syncUI()" id="sync"></button><button class="btn primary" onclick="edit()" id="add"></button></header>
+<aside id="side"></aside><main><header><button class="mobile" onclick="side.classList.toggle('show')" aria-label="Menu">☰</button><label class="search"><span id="lens"></span><input type="search" id="q" placeholder="Hledat knihu, autora nebo sérii…" oninput="refresh()"></label><button class="btn" id="sync"></button><button class="btn primary" onclick="edit()" id="add"></button></header>
 <section class="hero" id="hero"><svg class="land" viewBox="0 0 700 260" preserveAspectRatio="none"><defs><linearGradient id="sun" x2="0" y2="1"><stop stop-color="#f8d699"/><stop offset="1" stop-color="#d79259"/></linearGradient></defs><circle cx="465" cy="127" r="95" fill="url(#sun)"/><g stroke="#efd6a5" fill="none" opacity=".35"><circle cx="465" cy="127" r="106"/><circle cx="465" cy="127" r="117"/><path d="M239 66h130m-81 8h90m189 13h103m-130 6h84"/></g><path fill="#74957b" d="M30 260L245 138 297 151 410 96 560 163 700 91V260"/><path fill="#4a7662" d="M0 260L150 188 230 169 309 182 442 137 579 174 700 124V260"/><path fill="#28584b" d="M0 260Q220 136 456 205L700 156V260"/><path fill="#123d36" d="M0 260Q370 247 515 226T700 175V260"/><g id="trees"></g></svg><div class="label">Právě čtu</div><h1>Já, legenda</h1>Richard Matheson　<span style="color:#f2d198">★ 80 %</span><br><button class="btn" onclick="detail(13)">Detail knihy　→</button><img id="featured" alt="Já, legenda"></section>
 <div class="row tools"><h2 id="heading"></h2><select id="format" aria-label="Formát" onchange="refresh()"><option value="">Všechny formáty</option></select><select id="sorter" aria-label="Řazení" onchange="refresh()"><option>Výběr z knihovny</option><option>Název A–Z</option><option>Autor A–Z</option><option>Hodnocení</option><option>Pořadí v sérii</option><option>Nově přidané</option></select><button class="btn" id="layout" onclick="grid.classList.toggle('list');render()" aria-label="Přepnout rozložení"></button></div><div class="grid" id="grid"></div><button id="more" class="btn more" onclick="limit+=60;render()">Načíst další</button></main><dialog id="dlg"></dialog><div id="toast"></div>
 <script>const books=[];
@@ -20,7 +20,7 @@ for(let i=0;i<80;i++){let x=i*9,h=12+(i*47%45);trees.innerHTML+='<path fill="#12
 function match(b){return filter?norm(b[filter])===norm(value):page==='Oblíbené'?b.fav:page==='Právě čtu'?b.status==='Čtu':page==='Přečtené'?b.status==='Dočteno':cats.includes(page)?b.cats.includes(page):true}
 function nav(){
 let links=['Moje knihovna','Právě čtu','Přečtené','Oblíbené','Autoři','Knižní série',...cats]
-side.innerHTML='<button class="logo" onclick="go()"> '+icon('book',35)+'Folio</button>'+links.map((p,i)=>(i===6?'<div class="label">Moje sbírky</div>':'')+'<button class="nav '+(p===page&&!filter?'active':'')+'" onclick="go(\''+p+'\')">'+(i<6?icon(['lib','book','check','heart','user','stack'][i]):'<span class="dot" style="background:'+colors[i-6]+'"></span>')+p+'<small>'+(i>5?fmt(books.filter(b=>b.cats.includes(p)).length):i===0?fmt(books.length):'')+'</small></button>').join('')+'<div class="end"><button class="nav" onclick="syncUI()">'+icon('sync')+' Porovnat se SD kartou</button><button class="nav" onclick="backup()">↓　 Záloha katalogu</button></div>'
+side.innerHTML='<button class="logo" onclick="go()"> '+icon('book',35)+'Folio</button>'+links.map((p,i)=>(i===6?'<div class="label">Moje sbírky</div>':'')+'<button class="nav '+(p===page&&!filter?'active':'')+'" onclick="go(\''+p+'\')">'+(i<6?icon(['lib','book','check','heart','user','stack'][i]):'<span class="dot" style="background:'+colors[i-6]+'"></span>')+p+'<small>'+(i>5?fmt(books.filter(b=>b.cats.includes(p)).length):i===0?fmt(books.length):'')+'</small></button>').join('')+'<div class="end"><button class="nav" onclick="backup()">↓　 Záloha katalogu</button></div>'
 let prev=format.value;format.innerHTML='<option value="">Všechny formáty</option>'+uniq(books.flatMap(b=>b.paths.map(ext))).sort().map(f=>'<option>'+esc(f)+'</option>').join('');format.value=prev
 }
 function go(p='Moje knihovna',f='',v=''){dlg.close();page=p;filter=f;value=v;q.value=format.value='';sorter.selectedIndex=f==='s'?4:0;side.classList.remove('show');nav();refresh();scrollTo(0,0)}
@@ -63,63 +63,13 @@ async function lookup(id){let b=get(id),el=document.querySelector('#results');el
 try{let r=await fetch(googleUrl(b.t+' '+b.a),{signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error();if(!el.isConnected)return;found=(await r.json()).items||[];el.innerHTML=found.map(({volumeInfo:v},i)=>'<hr>'+esc(v.title)+' · '+esc(v.authors?.join(', '))+'<br><small>'+esc(v.description?.slice(0,120))+'</small><br>'+(v.description||v.imageLinks?.thumbnail?'<button class="link" onclick="useResult('+id+','+i+')">Převzít dostupnou anotaci a obálku</button>':'')).join('')||'Bez výsledků.'}catch{el.textContent='Google Books teď neodpovídá. Pomůže vlastní klíč: MEGA → Doplnit anotace.'}}
 async function useResult(id,i){let b=get(id),v=found[i].volumeInfo;if(v.description)b.d=v.description;if(v.imageLinks?.thumbnail)b.c=v.imageLinks.thumbnail.replace(/^http:/,'https:');await save(b);detail(id)}
 const allowed=/\.(epub|mobi|pdf|pdb|azw3?|prc|doc|txt|rtf)$/i
-let plans=[]
-function syncUI(){
-side.classList.remove('show');plans=[]
-modal('<h2>SD karta a MEGA</h2><p>V aplikaci MEGA na Macu nastav synchronizaci vzdálené knihovny s místní složkou. Tady vyber odpovídající složky se stejnou strukturou. Pro zápis do cloudu potřebuješ ve složce práva k úpravám.</p><div class="row"><button class="btn" onclick="pick(0)">SD · '+esc(sd?.name||'Vybrat ebooks')+'</button><button class="btn" onclick="pick(1)">MEGA · '+esc(mega?.name||'Vybrat místní složku')+'</button></div><p class="muted">Kontrola doplní katalog o nové názvy z vybraných složek a navrhne kopie chybějících e-knih. Porovnává relativní cestu a velikost. Stejnojmenné soubory nepřepisuje. Nezahrnuje doprovodné soubory OPF, obrázky ani rozbalené adresáře EPUB.</p>'+(window.showDirectoryPicker?'<button class="btn primary" onclick="compare()">Zkontrolovat složky</button>':'Pro přístup ke složkám otevři staženou stránku v desktopovém Chromu.')+'<section id="report"></section>')
-}
-async function pick(i){let h=await showDirectoryPicker({id:i?'mega':'sd',mode:'read'});if(i)mega=h;else sd=h;await put(i?'mega':'sd',h);syncUI()}
-const pathKey=p=>p.normalize().toLowerCase()
-async function scan(h,m=new Map(),pre=''){
-for await(let [name,v] of h.entries()){
-if(name.startsWith('.'))continue
-let p=pre+name.normalize()
-if(v.kind==='directory'){if(!allowed.test(name))await scan(v,m,p+'/')}
-else if(allowed.test(name)){let k=pathKey(p);if(m.has(k))throw Error('Nejednoznačná cesta: '+p);m.set(k,{p,v})}
-}return m}
-async function permit(h,mode){if(await h.requestPermission({mode})!=='granted')throw Error('Chybí oprávnění ke složce '+h.name)}
-async function compare(){
-let out=document.querySelector('#report');plans=[]
-if(!sd&&!mega)return out.textContent='Vyber alespoň jednu složku.'
-out.textContent='Procházím složky…'
-if(sd)await permit(sd,'read');if(mega)await permit(mega,'read')
-if(sd&&mega&&(await sd.resolve(mega)||await mega.resolve(sd)))throw Error('Vyber dvě samostatné složky.')
-let a=sd?await scan(sd):new Map,b=mega?await scan(mega):new Map,conflicts=[],known=new Set(books.flatMap(x=>x.paths.map(pathKey))),newItems=[]
-for(let [k,v] of new Map([...a,...b]))if(!known.has(k)){let info=/\.epub$/i.test(v.p)?await epubData(await v.v.getFile()):{};newItems.push({id:Date.now()*1000+newItems.length,t:v.p.split('/').pop().replace(allowed,'').replaceAll('_',' '),a:'',d:'',s:'',n:'',...info,paths:[v.p],cats:['Přidané']});known.add(k)}
-if(newItems.length){let tx=db.transaction('data','readwrite');for(let x of newItems)tx.objectStore('data').put(x,x.id);await new Promise((ok,no)=>{tx.oncomplete=ok;tx.onabort=()=>no(tx.error)});books.push(...newItems);nav();render()}
-let local=new Map
-for(let x of books.filter(x=>x.cats.includes('Přidané'))){let f=await read('file'+x.id);if(f)local.set(pathKey(x.paths[0]),{p:x.paths[0],v:{getFile:async()=>f}})}
-let next=[]
-for(let [k,x] of new Map([...local,...a,...b])){
-if(a.has(k)&&b.has(k)){if((await a.get(k).v.getFile()).size!==(await b.get(k).v.getFile()).size)conflicts.push(x.p);continue}
-if(sd&&!a.has(k))next.push({...x,to:sd,dest:'SD'})
-if(mega&&!b.has(k))next.push({...x,to:mega,dest:'MEGA'})
-}
-if(!out.isConnected)return
-plans=next
-out.innerHTML='<hr>Nové záznamy: '+newItems.length+' · Rozdílná velikost: '+conflicts.length+' · Ke kopírování: '+plans.length+'<p>'+conflicts.map(esc).join('<br>')+'</p>'+['SD','MEGA'].map(d=>{let items=plans.filter(x=>x.dest===d);return items.length?'<details><summary>Do '+d+' ('+items.length+')</summary><div style="max-height:200px;overflow:auto">'+items.map(x=>esc(x.p)).join('<br>')+'</div></details><button class="btn" onclick="copyTo(\''+d+'\')">Kopírovat do '+d+'</button>':''}).join('')
-}
-async function transfer({p,v,to}){
-let parts=p.split('/'),name=parts.pop(),source=await v.getFile()
-for(let dir of parts)to=await to.getDirectoryHandle(dir,{create:true})
-try{await to.getFileHandle(name);return false}catch(e){if(e.name!=='NotFoundError')throw e}
-let handle=await to.getFileHandle(name,{create:true})
-if((await handle.getFile()).size!==0)return false
-let w=await handle.createWritable();await source.stream().pipeTo(w)
-if((await handle.getFile()).size!==source.size)throw Error('Nesouhlasí velikost: '+p)
-return true
-}
-async function copyTo(d){let batch=plans.filter(x=>x.dest===d);if(!batch.length||!confirm('Zkopírovat '+batch.length+' souborů do '+d+' ('+batch[0].to.name+')?'+(d==='MEGA'?' Knihy se mohou zpřístupnit všem, kdo mají odkaz.':'')))return
-let out=document.querySelector('#report');await permit(batch[0].to,'readwrite');let n=0;plans=[]
-for(let x of batch){out.textContent='Kopíruji '+(n+1)+' / '+batch.length+' · '+x.p;if(await transfer(x))n++}
-out.textContent='Zkopírováno: '+n+'. Přeskočeno: '+(batch.length-n)+'. Pro další směr znovu zkontroluj složky.'}
 function backup(){
 side.classList.remove('show')
 let html=document.documentElement.cloneNode(true)
 for(let id of ['side','grid','trees','dlg','format'])html.querySelector('#'+id).innerHTML=id==='format'?'<option value="">Všechny formáty</option>':''
 html.querySelector('#featured').removeAttribute('src')
 let s=html.querySelector('script');s.textContent='const books='+JSON.stringify(books,(k,v)=>k==='search'?undefined:v).replaceAll('<','\\u003c')+';\n'+s.textContent.slice(s.textContent.indexOf('const paths='))
-let link=document.createElement('a');link.download='Folio-zaloha.html';link.href=URL.createObjectURL(new Blob(['<!doctype html>',html.outerHTML],{type:'text/html'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);alert('Záloha obsahuje katalog, úpravy a obálky. Samotné e-knihy ulož zvlášť přes Synchronizaci.')}
+let link=document.createElement('a');link.download='Folio-zaloha.html';link.href=URL.createObjectURL(new Blob(['<!doctype html>',html.outerHTML],{type:'text/html'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);alert('Záloha obsahuje katalog, úpravy a obálky. Samotné e-knihy jsou na MEGA.')}
 window.onunhandledrejection=e=>{if(e.reason?.name!=='AbortError')alert('Akci se nepodařilo dokončit. '+e.reason)}
 function start(){featured.src=get(13)?.c||'';nav();render()}
 async function init(){
@@ -127,7 +77,7 @@ start()
 let req=indexedDB.open(location.hash.startsWith('#katalog=')?'folio-host-v1':'folio-ebooks-v1',1);req.onupgradeneeded=()=>req.result.createObjectStore('data');db=await request(req)
 let keys=await request(db.transaction('data').objectStore('data').getAllKeys())
 for(let k of keys)if(typeof k==='number'){let x=await read(k),idx=books.findIndex(b=>b.id===k);if(idx<0)books.push(x);else books[idx]=x}
-sd=await read('sd');mega=await read('mega');start()
+start()
 }
 async function epubData(file){
 if(!file||!file.name.toLowerCase().endsWith('.epub'))return {}
@@ -314,7 +264,7 @@ let body=join(dir),tail=new DataView(new ArrayBuffer(22));tail.setUint32(0,0x060
 return join([...parts,body,new Uint8Array(tail.buffer)])}
 return {convert,addCover,Unsupported}})()
 /* Folio ↔ MEGA. Runs after Folio's own script and shares its globals (books, save, detail, …). */
-const VERSION='2.8'
+const VERSION='2.9'
 const LIB_READ='1 - Ke čtení',LIB_FICTION='4 - Archiv beletrie',LIB_SERIES='5 - Série',LIB_NONFICTION='2 - Naučné',LIB_CLASSICS='3 - Česká klasika',STATE_DIR='Folio',STATE_FILE='zmeny.json',CATALOG_FILE='katalog.json.gz'
 const MEGA_OPTIONS=window.FOLIO_TEST||{}
 const base=new Map(books.map(b=>[b.id,b.c]))
@@ -1437,7 +1387,7 @@ addEventListener('hashchange',()=>{if(guest||/^#katalog=/.test(location.hash))lo
 if(guest){
 books.length=0;base.clear();document.title='Folio · Sdílený katalog'
 document.head.insertAdjacentHTML('beforeend','<style>#sync,#add,#hero,#format,#unsent{display:none!important}</style>')
-let nothing=()=>{};save=edit=change=lookup=useResult=syncUI=backup=cloudUI=addFiles=syncNow=pull=nothing
+let nothing=()=>{};save=edit=change=lookup=useResult=backup=cloudUI=addFiles=syncNow=pull=nothing
 match=b=>!filter||norm(b[filter])===norm(value)
 nav=()=>{side.innerHTML='<button class="logo" onclick="go()"> '+icon('book',35)+'Folio</button>'+[['Moje knihovna','Všechny knihy','lib'],['Autoři','Autoři','user'],['Knižní série','Knižní série','stack']].map(([p,l,i])=>'<button class="nav '+(p===page&&!filter?'active':'')+'" onclick="go(\''+p+'\')">'+icon(i)+l+(i==='lib'?'<small>'+fmt(books.length)+'</small>':'')+'</button>').join('')+'<p class="muted" style="padding:14px">Sdílený katalog, jen pro čtení.</p>'}
 let draw=folioRender;render=()=>{draw();if(page==='Moje knihovna'&&!filter)heading.firstChild.textContent='Katalog'}
