@@ -43,6 +43,13 @@ main #unsent{flex-wrap:nowrap;padding:8px 12px;font-size:14px;line-height:1.35}m
 .dnotes{font-size:14px}.dnotes p{margin:8px 0}
 .dfiles{display:block;color:var(--mut);line-height:1.6}.dfiles>span{display:block;overflow-wrap:anywhere}.dfiles a{white-space:nowrap}.dfiles .btn{min-height:0;padding:4px 10px;font-size:13px}
 @media(max-width:600px){.detail>.dhead{order:0}.detail>div:last-child{order:1}.detail>.dctl{order:2}.dbar{margin:0 0 12px;position:relative}.dots{position:static}.dots>div{right:0;width:auto;max-width:none}.dots>div button{min-height:46px;font-size:16px}}
+
+#cloud h3{font-size:16px;margin:24px 0 8px}.tools2{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px}
+.tool{text-align:left;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-height:62px}.tool:hover{background:var(--sel)}.tool b{display:block;font-weight:600}.tool small{display:block;color:var(--mut);margin-top:2px;line-height:1.35}
+#cloud details{margin-top:18px}#cloud summary{cursor:pointer;color:var(--link);padding:6px 0}
+.todo{background:var(--warn);border:1px solid var(--warnline);border-radius:10px;padding:10px 14px;margin-top:14px}.todo .row{margin-top:8px}
+.mfoot{display:flex;justify-content:space-between;align-items:center;margin-top:20px;padding-top:12px;border-top:1px solid var(--line);font-size:14px}.mfoot .link{padding:10px 0}
+@media(max-width:600px){.tools2{grid-template-columns:1fr;gap:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--card)}.tool{border:0;border-radius:0;border-top:1px solid var(--line);min-height:58px}.tool:first-child{border-top:0}}
 </style>
 <aside id="side"></aside><main><header><button class="mobile" onclick="side.classList.toggle('show')" aria-label="Menu">☰</button><label class="search"><span id="lens"></span><input type="search" id="q" placeholder="Hledat knihu, autora nebo sérii…" oninput="refresh()"></label><button class="btn" id="sync"></button><button class="btn primary" onclick="edit()" id="add"></button></header>
 <section class="hero" id="hero"><svg class="land" viewBox="0 0 700 260" preserveAspectRatio="none"><defs><linearGradient id="sun" x2="0" y2="1"><stop stop-color="#f8d699"/><stop offset="1" stop-color="#d79259"/></linearGradient></defs><circle cx="465" cy="127" r="95" fill="url(#sun)"/><g stroke="#efd6a5" fill="none" opacity=".35"><circle cx="465" cy="127" r="106"/><circle cx="465" cy="127" r="117"/><path d="M239 66h130m-81 8h90m189 13h103m-130 6h84"/></g><path fill="#74957b" d="M30 260L245 138 297 151 410 96 560 163 700 91V260"/><path fill="#4a7662" d="M0 260L150 188 230 169 309 182 442 137 579 174 700 124V260"/><path fill="#28584b" d="M0 260Q220 136 456 205L700 156V260"/><path fill="#123d36" d="M0 260Q370 247 515 226T700 175V260"/><g id="trees"></g></svg><div class="label">Právě čtu</div><h1>Já, legenda</h1>Richard Matheson　<span style="color:#f2d198">★ 80 %</span><br><button class="btn" onclick="detail(13)">Detail knihy　→</button><img id="featured" alt="Já, legenda"></section>
@@ -304,7 +311,7 @@ let body=join(dir),tail=new DataView(new ArrayBuffer(22));tail.setUint32(0,0x060
 return join([...parts,body,new Uint8Array(tail.buffer)])}
 return {convert,addCover,Unsupported}})()
 /* Folio ↔ MEGA. Runs after Folio's own script and shares its globals (books, save, detail, …). */
-const VERSION='3.4'
+const VERSION='3.5'
 const LIB_READ='1 - Ke čtení',LIB_FICTION='4 - Archiv beletrie',LIB_SERIES='5 - Série',LIB_NONFICTION='2 - Naučné',LIB_CLASSICS='3 - Česká klasika',STATE_DIR='Folio',STATE_FILE='zmeny.json',CATALOG_FILE='katalog.json.gz'
 const MEGA_OPTIONS=window.FOLIO_TEST||{}
 const base=new Map(books.map(b=>[b.id,b.c]))
@@ -673,6 +680,23 @@ stateNode=fresh.nodeId
 for(let old of s.all){await old.delete(true);recent.delete(old.nodeId);let l=old.parent.children;l.splice(l.indexOf(old),1)}
 for(let [id,mod] of sent)if(unsent.get(id)===mod)unsent.delete(id)
 await keepWaiting();index();await keepSeen();nav();return 'Uloženo na MEGA.'}
+/* Forgets what only this browser knows and takes the catalogue as it is on MEGA. */
+function revertUI(){
+if(!needCloud())return
+let l=uniq([...unsent.keys(),...pending.keys()]).map(get).filter(Boolean).sort((a,b)=>cmp(a.t,b.t))
+modal('<div id="revert"><h2>Vrátit verzi z MEGA</h2>'+(l.length?'<p><b>Zahodí se neodeslané změny: '+plural(l.length,'kniha','knihy','knih')+'.</b> Nejde to vzít zpět.</p><ul>'+l.slice(0,15).map(b=>'<li>'+esc(b.t)+(b.a?' <small class="muted">'+esc(b.a)+'</small>':'')+'</li>').join('')+'</ul>'+(l.length>15?'<p>a další ('+fmt(l.length-15)+')</p>':''):'<p>Žádné neodeslané změny tu nejsou. Katalog se jen načte z MEGA znovu.</p>')+'<p class="muted">Co jste už odeslali tlačítkem Synchronizovat, zůstane. Soubory na MEGA se nezmění.</p><div class="row"><button class="btn primary" onclick="revert()">'+(l.length?'Zahodit změny':'Načíst znovu')+'</button><button class="btn" onclick="cloudUI()">Zpět</button></div></div>')}
+function revert(){return run('Načítám katalog z MEGA…',async()=>{
+await resync();let s=await fetchState()
+if(!s.node)throw Error('na MEGA jsem nenašel uložený katalog změn, proto jsem v prohlížeči nic nezahodil.')
+let first=embedded.length?embedded:(await read('katalog')).books,keys=await request(db.transaction('data').objectStore('data').getAllKeys())
+let l=Object.values(s.books).map(x=>'c' in x||!base.get(x.id)?x:{...x,c:base.get(x.id)})
+await new Promise((ok,no)=>{let t=db.transaction('data','readwrite'),o=t.objectStore('data');t.oncomplete=ok;t.onerror=t.onabort=()=>no(t.error);for(let k of keys)if(typeof k==='number')o.delete(k);for(let x of l)o.put(x,x.id)})
+unsent.clear();pending.clear();oldCovers.clear();joined.clear()
+books.length=0;for(let x of first)books.push({...x})
+for(let x of l)adopt(x)
+stateNode=s.node.nodeId;index(true);await keepWaiting()
+let news=await noteChanges();dlg.close();nav();render()
+return 'Katalog je ve verzi z MEGA. '+news})}
 function upload(dir,name,bytes,progress){
 let s=dir.upload({name,size:bytes.length,forceHttps:!window.FOLIO_TEST},toBuffer(bytes))
 return new Promise((ok,no)=>{
@@ -1305,10 +1329,21 @@ async function reportUI(){modal('<h2>Diagnostika</h2><p>Zkopírujte celý text a
 
 /* ---- user interface ---- */
 function cloudButton(){banner();sync.innerHTML=icon('sync')+'<span class="wide">'+(cloud&&library?'MEGA připojena':'Přihlásit k MEGA')+'</span>'}
+function joinDirs(){return run('Slučuji složky…',async()=>{await resync();await joinStateDirs();await pushState();cloudUI();return 'Složky jsou sloučené.'})}
 async function cloudUI(why){
 let missing=cloud&&library?(await read('missing')||[]).map(get).filter(b=>b&&!nodesOf.has(b.id)&&!b.gone).length:0,found=books.filter(b=>b.found).length
 side.classList.remove('show')
-if(cloud&&library)return modal('<div id="cloud"><h2>MEGA</h2><p>Připojeno: '+esc(cloud.name||cloud.options.email||'')+(cloud.options.email&&cloud.options.email!==cloud.name?'<br>Účet: '+esc(cloud.options.email):'')+'<br>Knihovna: '+esc(trail(library)||'kořen MEGA')+'<br>Složek '+STATE_DIR+' v knihovně: '+kids(library).filter(x=>x.directory&&norm(x.name||'')===norm(STATE_DIR)).length+' · verze Folia '+VERSION+'<br>Souborů s knihami: '+fmt(files().length)+'</p><div class="row"><button class="btn primary" onclick="syncNow()">Synchronizovat s MEGA</button>'+(found>AUTO_LIMIT?'<button class="btn" onclick="syncNow(true)">Načíst údaje nových knih ('+fmt(found)+')</button>':'')+(missing?'<button class="btn" onclick="hideMissing()">Odebrat z katalogu chybějící knihy ('+fmt(missing)+')</button>':'')+'<button class="btn" onclick="convertUI()">Převést PDB na EPUB</button><button class="btn" onclick="coversUI()">Obálky do EPUB</button><button class="btn" onclick="shareUI()">Sdílet katalog</button><button class="btn" onclick="findSeriesUI()">Najít série</button><button class="btn" onclick="doublesUI()">Spojit duplicity</button><button class="btn" onclick="seriesUI()">Doplnit složky sérií</button><button class="btn" onclick="blurbUI()">Doplnit anotace a údaje</button><button class="btn" onclick="reportUI()">Diagnostika</button><button class="btn" onclick="signOut()">Odhlásit</button></div>'+(lastChanges?'<h3>Poslední změny na MEGA</h3><p style="white-space:pre-line">'+esc(lastChanges)+'</p>':'')+'<p class="muted">Knihy, které přidáte, přesunete nebo smažete přímo v MEGA, se do katalogu promítnou samy do několika minut nebo hned tlačítkem. Vaše změny ve Foliu se na MEGA zapíšou, až zvolíte Synchronizovat. Katalog, obálky, stavy a úpravy se ukládají na MEGA do složky „'+STATE_DIR+'“. Vyřazené knihy končí v koši MEGA, odkud je můžete obnovit.</p>'+(stateDirs().length>1?'<p><button class="btn" onclick="run(\'Slučuji složky…\',async()=>{await resync();await joinStateDirs();await pushState();cloudUI();return \'Složky jsou sloučené.\'})">Sloučit složky '+STATE_DIR+' ('+stateDirs().length+')</button></p>':'')+'</div>')
+if(cloud&&library){
+let n=waitingCount(),dirs=stateDirs().length,tool=(f,t,d)=>'<button class="tool" onclick="'+f+'"><b>'+t+'</b><small>'+d+'</small></button>',group=(t,...l)=>'<h3>'+t+'</h3><div class="tools2">'+l.join('')+'</div>'
+let todo=[found>AUTO_LIMIT&&['syncNow(true)','Načíst údaje nových knih ('+fmt(found)+')'],missing&&['hideMissing()','Odebrat z katalogu chybějící knihy ('+fmt(missing)+')'],dirs>1&&['joinDirs()','Sloučit složky '+STATE_DIR+' ('+dirs+')']].filter(Boolean)
+return modal('<div id="cloud"><h2>MEGA</h2><p>'+(n?'<b>Neodeslané změny: '+plural(n,'kniha','knihy','knih')+'.</b>':'Všechny změny jsou odeslané.')+'</p><div class="row"><button class="btn primary" onclick="syncNow()">Synchronizovat s MEGA</button>'+(n?'<button class="btn" onclick="revertUI()">Zahodit změny…</button>':'')+'</div>'
++(todo.length?'<div class="todo"><b>Potřebuje vaši pozornost</b><div class="row">'+todo.map(([f,t])=>'<button class="btn" onclick="'+f+'">'+t+'</button>').join('')+'</div></div>':'')
++(lastChanges?'<details><summary>Poslední změny na MEGA</summary><p style="white-space:pre-line">'+esc(lastChanges)+'</p></details>':'')
++group('Údaje v katalogu',tool('blurbUI()','Doplnit anotace a údaje','Z Google Books, před uložením je uvidíte'),tool('findSeriesUI()','Najít série','Navrhne, které knihy patří do série'),tool('doublesUI()','Spojit duplicity','Stejná kniha vedená dvakrát'))
++group('Soubory knih',tool('convertUI()','Převést PDB na EPUB','Aby knihy šly otevřít na čtečce'),tool('coversUI()','Obálky do EPUB','Aby je ukázala i čtečka'),tool('seriesUI()','Doplnit složky sérií','Kopie knih do složky '+LIB_SERIES))
++group('Celý katalog',tool('shareUI()','Sdílet katalog','Odkaz jen pro čtení'),tool('revertUI()','Vrátit verzi z MEGA','Zahodí, co jste ještě neodeslali'))
++'<details><summary>Účet a technické údaje</summary><p>Připojeno: '+esc(cloud.name||cloud.options.email||'')+(cloud.options.email&&cloud.options.email!==cloud.name?'<br>Účet: '+esc(cloud.options.email):'')+'<br>Knihovna: '+esc(trail(library)||'kořen MEGA')+'<br>Souborů s knihami: '+fmt(files().length)+'<br>Složek '+STATE_DIR+' v knihovně: '+dirs+'</p><p class="muted">Co změníte přímo na MEGA, se do katalogu promítne samo do několika minut, nebo hned po synchronizaci. Úpravy z Folia se ukládají na MEGA do složky „'+STATE_DIR+'“. Vyřazené knihy končí v koši MEGA, odkud je můžete obnovit.</p><button class="btn" onclick="reportUI()">Diagnostika</button></details>'
++'<div class="mfoot"><span class="muted">Verze Folia '+VERSION+'</span><button class="link" onclick="signOut()">Odhlásit</button></div></div>')}
 modal('<div id="cloud"><h2>Přihlásit k MEGA</h2>'+(typeof why==='string'?'<p>'+esc(why)+'</p>':'')+'<form id="login"><label class="field">E-mail<input name="email" type="email" autocomplete="username" required></label><label class="field">Heslo<input name="password" type="password" autocomplete="current-password" required></label><label class="field">Kód dvoufázového ověření (jen pokud ho používáte)<input name="code" inputmode="numeric" autocomplete="one-time-code"></label><p><label><input type="checkbox" name="stay"> Zůstat přihlášen(a) v tomto prohlížeči</label></p><p class="muted">Heslo se posílá jen MEGA a nikam se neukládá. Když zůstanete přihlášen(a), uloží se do prohlížeče klíč k celému účtu, proto to zapínejte jen na svém zařízení.</p><button class="btn primary">Přihlásit</button><p id="loginout" role="status"></p></form></div>')
 let f=dlg.querySelector('#login');f.onsubmit=e=>{e.preventDefault();let b=f.querySelector('button'),out=f.querySelector('#loginout');b.disabled=true;b.textContent='Přihlašuji…';out.textContent=working?'Čekám, až doběhne předchozí krok…':'Ověřuji účet u MEGA. Může to trvat i půl minuty.'
 run('Přihlašuji…',()=>{out.textContent='Ověřuji účet u MEGA. Může to trvat i půl minuty.';return signIn(f)}).then(()=>{b.disabled=false;b.textContent='Přihlásit'})}}
