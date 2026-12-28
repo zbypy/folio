@@ -311,7 +311,7 @@ let body=join(dir),tail=new DataView(new ArrayBuffer(22));tail.setUint32(0,0x060
 return join([...parts,body,new Uint8Array(tail.buffer)])}
 return {convert,addCover,Unsupported}})()
 /* Folio ↔ MEGA. Runs after Folio's own script and shares its globals (books, save, detail, …). */
-const VERSION='3.5'
+const VERSION='3.6'
 const LIB_READ='1 - Ke čtení',LIB_FICTION='4 - Archiv beletrie',LIB_SERIES='5 - Série',LIB_NONFICTION='2 - Naučné',LIB_CLASSICS='3 - Česká klasika',STATE_DIR='Folio',STATE_FILE='zmeny.json',CATALOG_FILE='katalog.json.gz'
 const MEGA_OPTIONS=window.FOLIO_TEST||{}
 const base=new Map(books.map(b=>[b.id,b.c]))
@@ -360,6 +360,7 @@ addEventListener('beforeunload',e=>{if(working||queued)e.preventDefault()})
 function problem(e){
 let t=String(e?.message||e)
 if(/EMFAREQUIRED/.test(t))return 'účet má dvoufázové ověření, vyplňte i kód.'
+if(/^EAGAIN/.test(t))return 'MEGA je teď přetížená nebo požadavek odmítla (EAGAIN'+(refused&&', krok '+refused)+'). Zkuste to za chvíli znovu.'
 if(/ENOENT|invalid credentials/.test(t))return cloud?'soubor na MEGA už neexistuje. Načtěte knihovnu znovu.':'e-mail nebo heslo nesouhlasí.'
 if(/ESID/.test(t)){forgetSession();return 'přihlášení vypršelo, přihlaste se znovu.'}
 if(/EACCESS/.test(t))return 'MEGA nedovolila změnu. Má účet ke složce práva k úpravám?'
@@ -377,7 +378,12 @@ form.password.value='';form.code.value=''
 delete st.options.secondFactorCode;delete st.options.password
 if(f.stay)await put('megaSession',JSON.stringify(st))
 await connect(st)}
-async function connect(st){cloud=st;paused=false;st.status='ready';try{await reload();if(!await findLibrary())return;await syncCatalog();await mergeState();await loadShare();await loadSeen();index(true);cloudButton();nav();render();if(dlg.open&&dlg.querySelector('#cloud'))dlg.close();await shareSafely();let news=await noteChanges();return 'Připojeno k MEGA. '+news}catch(e){cloud=null;throw e}}
+let refused=''
+function watchRequests(api){
+if(api.watched)return
+let ask=api.request;api.watched=true
+api.request=function(q,cb,...more){let name=q.a;return typeof cb==='function'?ask.call(this,q,(e,x)=>{if(e)refused=name;cb(e,x)},...more):ask.call(this,q,cb,...more)}}
+async function connect(st){cloud=st;watchRequests(st.api);paused=false;st.status='ready';try{await reload();if(!await findLibrary())return;await syncCatalog();await mergeState();await loadShare();await loadSeen();index(true);cloudButton();nav();render();if(dlg.open&&dlg.querySelector('#cloud'))dlg.close();await shareSafely();let news=await noteChanges();return 'Připojeno k MEGA. '+news}catch(e){cloud=null;throw e}}
 const newestTime=()=>Object.values(cloud.files).reduce((m,x)=>Math.max(m,x.timestamp||0),0)
 const detach=x=>{let l=x.parent?.children,i=l?l.indexOf(x):-1;if(i>=0)l.splice(i,1);x.parent=null}
 /* The listing can be older than the account. MEGA's own client then asks for every change since "sn"; megajs skips that step. */
@@ -405,11 +411,12 @@ for(let h of gone.keys()){let n=cloud.files[h];if(n){detach(n);drop(n)}}
 return {seen,end}}
 /* MEGA keeps the keys of shared folders in the encrypted "^!keys" attribute, which megajs does not know. Without them
    a new file has no key for the shared link and the reader cannot open it. */
-let shareInfo='nezjištěno'
+let shareInfo='nezjištěno',secureKeys=false
 const command=q=>new Promise((ok,no)=>cloud.api.request(q,(e,x)=>e?no(e):ok(x)))
 async function readShareKeys(){
 let r=await command({a:'uga',u:cloud.user,ua:'^!keys',v:1}),raw=Uint8Array.from(atob((r.av||r).replace(/-/g,'+').replace(/_/g,'/')),x=>x.charCodeAt(0))
 if(raw[0]!==20)throw Error('neznámý formát klíčů')
+secureKeys=true
 let base=await crypto.subtle.importKey('raw',Uint8Array.from(cloud.key),'HKDF',false,['deriveKey'])
 let key=await crypto.subtle.deriveKey({name:'HKDF',salt:new Uint8Array(0),info:new Uint8Array([1]),hash:'SHA-256'},base,{name:'AES-GCM',length:128},false,['decrypt'])
 let d=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:raw.slice(2,14)},key,raw.slice(14))),found=0
@@ -1496,14 +1503,29 @@ function shareUI(){
 if(!needCloud())return
 modal('<div id="share"><h2>Sdílet katalog</h2>'+(shared?'<p>Kdo má tuhle adresu, uvidí katalog. Nic v něm nezmění.</p><label class="field">Adresa pro hosta<input id="gurl" readonly value="'+esc(guestUrl())+'"></label><div class="row"><button class="btn primary" onclick="copyShare()">Kopírovat adresu</button><button class="btn" onclick="stopShare()">Zrušit sdílení</button></div><p class="muted">Katalog se pro hosta obnoví při každé synchronizaci. Po zrušení přestane adresa fungovat, co si host už uložil, mu ale zůstane.</p>':'<p>Vytvořím adresu, na které si kdokoli prohlédne váš katalog bez přihlášení a bez možnosti cokoli změnit.</p><p><b>Host uvidí:</b> názvy, autory, série, obálky, anotace a hodnocení z Databáze knih.<br><b>Neuvidí:</b> soubory knih, složky, co čtete nebo jste četli, vaše hodnocení ani oblíbené.</p><p class="muted">Na MEGA k tomu založím složku „'+STATE_DIR+'/'+SHARE_DIR+'“ jen s kopií katalogu. Adresu uvidí každý, komu ji pošlete nebo komu ji host přepošle.</p><button class="btn primary" onclick="startShare()">Vytvořit adresu</button>')+' <button class="btn" onclick="cloudUI()">Zpět</button></div>')}
 async function copyShare(){let i=dlg.querySelector('#gurl');i.select();try{await navigator.clipboard.writeText(i.value);say('Adresa je zkopírovaná.')}catch{say('Adresu zkopírujte klávesami Cmd + C.')}}
+const busyMega=e=>/EAGAIN|ERATELIMIT/.test(e?.message||e)
+/* Accounts with "^!keys" get zeros for the owner key, as MEGA's own clients send; older accounts get the real one.
+   MEGA answers with "ok" when it holds another owner key for the folder. */
+async function openLink(dir){
+let h=dir.nodeId,known=cloud.shareKeys[h],key=known?Uint8Array.from(known):crypto.getRandomValues(new Uint8Array(16)),link=()=>command({a:'l',n:h})
+if(known)try{return {key,ph:await link()}}catch(e){console.warn('odkaz složky zatím není',e)}
+let own=x=>base64url(cloud.aes.encryptECB(toBuffer(x))),nodes=[dir,...kids(dir)],zeros=base64url(new Uint8Array(16)),failed
+let open=real=>{let aes=new cloud.aes.constructor(toBuffer(key));return command({a:'s2',n:h,s:[{u:'EXP',r:0}],ok:real?own(key):zeros,ha:real?own(new TextEncoder().encode(h+h)):zeros,cr:[[h],nodes.map(n=>n.nodeId),nodes.flatMap((n,j)=>[0,j,base64url(aes.encryptECB(toBuffer(n.key)))])]})}
+for(let real of secureKeys?[false,true]:[true,false]){
+try{
+let x=await open(real)
+if(x?.ok&&real){let held=cloud.aes.decryptECB(toBuffer(Uint8Array.from(atob(x.ok.replace(/-/g,'+').replace(/_/g,'/')),v=>v.charCodeAt(0))));if(held.every(v=>!v))continue;key=Uint8Array.from(held);x=await open(true)}
+if(x?.ok){failed=Error('MEGA má pro složku jiný klíč');continue}
+failed=null;break
+}catch(e){console.error('s2',real,e);failed=e;if(!busyMega(e))break}}
+if(!failed)try{return {key,ph:await link()}}catch(e){console.error('l',e);failed=e}
+throw Error('MEGA nepovolila vytvořit odkaz ('+String(failed?.message||failed||'jiný klíč').split(':')[0]+').\n\nZkuste to za pár minut znovu. Když to nepomůže, vytvořte odkaz přímo na mega.nz: složka „'+trail(dir)+'“ → Sdílet odkaz. Pak tady znovu klikněte na Vytvořit adresu, Folio ho převezme.')}
 function startShare(){return run('Vytvářím sdílený katalog…',async()=>{
 await resync();await loadShare()
 if(!shared){
 let dir=await folder(STATE_DIR+'/'+SHARE_DIR),h=dir.nodeId
 if(kids(dir).some(x=>x.directory||!/^(katalog|obalky)-/.test(x.name||'')))throw Error('ve složce '+STATE_DIR+'/'+SHARE_DIR+' je něco jiného než katalog, proto ji nesdílím.')
-let key=crypto.getRandomValues(new Uint8Array(16)),own=x=>base64url(cloud.aes.encryptECB(toBuffer(x))),aes=new cloud.aes.constructor(toBuffer(key)),nodes=[dir,...kids(dir)]
-await command({a:'s2',n:h,s:[{u:'EXP',r:0}],ok:own(key),ha:own(new TextEncoder().encode(h+h)),cr:[[h],nodes.map(n=>n.nodeId),nodes.flatMap((n,j)=>[0,j,base64url(aes.encryptECB(toBuffer(n.key)))])]})
-let ph=await command({a:'l',n:h}),next={v:1,node:h,url:'https://mega.nz/folder/'+ph+'#'+base64url(key)},state=await folder(STATE_DIR)
+let {key,ph}=await openLink(dir),next={v:1,node:h,url:'https://mega.nz/folder/'+ph+'#'+base64url(key)},state=await folder(STATE_DIR)
 cloud.shareKeys[h]=toBuffer(key)
 for(let x of kids(state).filter(x=>x.name===SHARE_FILE))await erase(x)
 await upload(state,SHARE_FILE,new TextEncoder().encode(JSON.stringify(next)));shared=next}
