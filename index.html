@@ -311,7 +311,7 @@ let body=join(dir),tail=new DataView(new ArrayBuffer(22));tail.setUint32(0,0x060
 return join([...parts,body,new Uint8Array(tail.buffer)])}
 return {convert,addCover,Unsupported}})()
 /* Folio ↔ MEGA. Runs after Folio's own script and shares its globals (books, save, detail, …). */
-const VERSION='3.6'
+const VERSION='3.7'
 const LIB_READ='1 - Ke čtení',LIB_FICTION='4 - Archiv beletrie',LIB_SERIES='5 - Série',LIB_NONFICTION='2 - Naučné',LIB_CLASSICS='3 - Česká klasika',STATE_DIR='Folio',STATE_FILE='zmeny.json',CATALOG_FILE='katalog.json.gz'
 const MEGA_OPTIONS=window.FOLIO_TEST||{}
 const base=new Map(books.map(b=>[b.id,b.c]))
@@ -1244,6 +1244,52 @@ e.preventDefault()
 if(field){let d=new DataTransfer;d.items.add(file);field.files=d.files;return say('Obrázek je vložený, uloží se s knihou.')}
 if(swap)coverFor=+swap.dataset.id
 takePicture(file)})
+/* ---- ratings from Databáze knih, found by the script hodnoceni.py ---- */
+let ratingsFound=null
+function csvRows(text){
+let rows=[],row=[],cell='',quoted=false,sep=text.split('\n',1)[0].includes(';')?';':','
+for(let i=text.charCodeAt(0)===0xFEFF?1:0;i<text.length;i++){let c=text[i]
+if(quoted){if(c!=='"')cell+=c;else if(text[i+1]==='"'){cell+='"';i++}else quoted=false}
+else if(c==='"')quoted=true
+else if(c===sep){row.push(cell);cell=''}
+else if(c==='\n'){row.push(cell);rows.push(row);row=[];cell=''}
+else if(c!=='\r')cell+=c}
+if(cell||row.length){row.push(cell);rows.push(row)}
+return rows}
+function sortRatings(text){
+let [head=[],...rows]=csvRows(text),col=n=>head.indexOf(n),at=['id','stav','název ve Foliu','hodnocení %','název na webu','autor na webu','odkaz'].map(col)
+if(at.includes(-1))throw Error('tohle není soubor hodnoceni.csv ze skriptu.')
+let out={sure:[],check:[],had:0,lost:0,none:0}
+for(let r of rows){
+let [id,state,was,pct,t,a,link]=at.map(i=>r[i]||''),slug=dkSlug(link),b=get(+id)
+if(!slug)out.none++
+else if(!b||b.gone)out.lost++
+else if(b.pct||(!+pct&&b.slug===slug))out.had++
+else out[state==='jisté'&&norm(was)===norm(b.t)&&(!b.slug||b.slug===slug)?'sure':'check'].push({id:b.id,slug,pct:+pct>0&&+pct<=100?+pct:0,t,a})}
+return out}
+function ratingsUI(){
+if(!needCloud())return
+modal('<div id="ratings"><h2>Doplnit hodnocení</h2><p>Vyberte soubor <b>hodnoceni.csv</b>, který vytvořil skript. Než se něco uloží, uvidíte přehled.</p><input type="file" id="rfile" accept=".csv,text/csv" aria-label="Soubor hodnoceni.csv"><div id="rbody"></div></div>')
+dlg.querySelector('#rfile').onchange=async e=>{let f=e.target.files[0];if(!f)return
+try{ratingsFound=sortRatings(await f.text());showRatings()}catch(x){dlg.querySelector('#rbody').innerHTML='<p><b>Soubor nejde načíst: '+esc(x.message)+'</b></p>'}}}
+function showRatings(){
+let {sure,check,had,lost,none}=ratingsFound,box=dlg.querySelector('#rbody')
+box.innerHTML='<p><label><input type="checkbox" id="rsure"'+(sure.length?' checked':' disabled')+'> <b>Jisté shody: '+fmt(sure.length)+'</b></label></p>'
++(check.length?'<p><b>K ověření: '+fmt(check.length)+'.</b> Zaškrtněte ty, které sedí. <label><input type="checkbox" id="rall"> Vybrat všechny</label></p><div style="max-height:340px;overflow:auto">'+check.map((r,i)=>{let b=get(r.id);return '<div style="display:flex;gap:8px;align-items:baseline;padding:4px 0"><input type="checkbox" data-r="'+i+'" aria-label="'+esc(b.t)+'"><span>'+esc(b.t)+' <small class="muted">'+esc(b.a||'bez autora')+'</small><br><small>→ <a target="_blank" rel="noreferrer" href="'+esc(dkUrl(r))+'">'+esc(r.t)+' ↗</a> · '+esc(r.a)+(r.pct?' · '+r.pct+' %':' · bez hodnocení')+'</small></span></div>'}).join('')+'</div>':'')
++'<p class="muted">Už vyplněné: '+fmt(had)+' (nezmění se), nenalezené: '+fmt(none)+(lost?', už nejsou v katalogu: '+fmt(lost):'')+'.</p><p><button class="btn primary" id="rtake"></button></p>'
+let btn=box.querySelector('#rtake'),all=box.querySelector('#rall'),ticks=[...box.querySelectorAll('[data-r]')]
+let chosen=()=>[...(box.querySelector('#rsure').checked?sure:[]),...ticks.filter(x=>x.checked).map(x=>check[x.dataset.r])]
+let count=()=>{let n=chosen().length;btn.disabled=!n;btn.textContent=n?'Uložit hodnocení ('+fmt(n)+')':'Nic není vybrané'}
+box.onchange=e=>{if(e.target===all)ticks.forEach(x=>x.checked=all.checked);count()}
+btn.onclick=()=>takeRatings(chosen())
+count()}
+function takeRatings(l){return run('Ukládám hodnocení…',async()=>{
+/* Records are sent whole, so an older copy here would overwrite what another device changed meanwhile. */
+await resync();await mergeState()
+let n=0,tx=[]
+for(let r of l){let b=get(r.id);if(!b||b.gone||b.pct)continue;b.slug=r.slug;if(r.pct)b.pct=r.pct;b.mod=Date.now();delete b.search;tx.push(put(b.id,b));unsent.set(b.id,b.mod);n++}
+await Promise.all(tx);await keepWaiting();ratingsFound=null;dlg.close();nav();render()
+return 'Doplněno hodnocení: '+fmt(n)+'. Na MEGA se zapíše, až zvolíte Synchronizovat.'})}
 /* ---- link to Databáze knih ---- */
 const dkUrl=b=>'https://www.databazeknih.cz/'+(b.slug?'prehled-knihy/'+b.slug:'search?q='+encodeURIComponent(b.t))
 const dkSlug=u=>u.trim().match(/^(?:https?:\/\/)?(?:www\.|m\.)?databazeknih\.cz\/(?:prehled-knihy|obalka-knihy|knihy|dalsi-vydani|diskuze-knihy|zajimavosti-knihy)\/(?:[^\/?#]+\/)*?([a-z0-9-]+-\d+)(?:[\/?#]|$)/i)?.[1]
@@ -1346,7 +1392,7 @@ let todo=[found>AUTO_LIMIT&&['syncNow(true)','Načíst údaje nových knih ('+fm
 return modal('<div id="cloud"><h2>MEGA</h2><p>'+(n?'<b>Neodeslané změny: '+plural(n,'kniha','knihy','knih')+'.</b>':'Všechny změny jsou odeslané.')+'</p><div class="row"><button class="btn primary" onclick="syncNow()">Synchronizovat s MEGA</button>'+(n?'<button class="btn" onclick="revertUI()">Zahodit změny…</button>':'')+'</div>'
 +(todo.length?'<div class="todo"><b>Potřebuje vaši pozornost</b><div class="row">'+todo.map(([f,t])=>'<button class="btn" onclick="'+f+'">'+t+'</button>').join('')+'</div></div>':'')
 +(lastChanges?'<details><summary>Poslední změny na MEGA</summary><p style="white-space:pre-line">'+esc(lastChanges)+'</p></details>':'')
-+group('Údaje v katalogu',tool('blurbUI()','Doplnit anotace a údaje','Z Google Books, před uložením je uvidíte'),tool('findSeriesUI()','Najít série','Navrhne, které knihy patří do série'),tool('doublesUI()','Spojit duplicity','Stejná kniha vedená dvakrát'))
++group('Údaje v katalogu',tool('blurbUI()','Doplnit anotace a údaje','Z Google Books, před uložením je uvidíte'),tool('ratingsUI()','Doplnit hodnocení','Z Databáze knih, ze souboru hodnoceni.csv'),tool('findSeriesUI()','Najít série','Navrhne, které knihy patří do série'),tool('doublesUI()','Spojit duplicity','Stejná kniha vedená dvakrát'))
 +group('Soubory knih',tool('convertUI()','Převést PDB na EPUB','Aby knihy šly otevřít na čtečce'),tool('coversUI()','Obálky do EPUB','Aby je ukázala i čtečka'),tool('seriesUI()','Doplnit složky sérií','Kopie knih do složky '+LIB_SERIES))
 +group('Celý katalog',tool('shareUI()','Sdílet katalog','Odkaz jen pro čtení'),tool('revertUI()','Vrátit verzi z MEGA','Zahodí, co jste ještě neodeslali'))
 +'<details><summary>Účet a technické údaje</summary><p>Připojeno: '+esc(cloud.name||cloud.options.email||'')+(cloud.options.email&&cloud.options.email!==cloud.name?'<br>Účet: '+esc(cloud.options.email):'')+'<br>Knihovna: '+esc(trail(library)||'kořen MEGA')+'<br>Souborů s knihami: '+fmt(files().length)+'<br>Složek '+STATE_DIR+' v knihovně: '+dirs+'</p><p class="muted">Co změníte přímo na MEGA, se do katalogu promítne samo do několika minut, nebo hned po synchronizaci. Úpravy z Folia se ukládají na MEGA do složky „'+STATE_DIR+'“. Vyřazené knihy končí v koši MEGA, odkud je můžete obnovit.</p><button class="btn" onclick="reportUI()">Diagnostika</button></details>'
